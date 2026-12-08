@@ -38,6 +38,7 @@ export const SECONDARY_PAGES: SitemapEntry[] = [
 	// The clearest thing this site does that boe.es does not: answer a question
 	// in plain language. It was invisible to Google until 2026-07-28.
 	{ path: "/pregunta/", changefreq: "weekly", priority: "0.8" },
+	{ path: "/hallazgos/", changefreq: "weekly", priority: "0.7" },
 	{ path: "/datos/", changefreq: "weekly", priority: "0.6" },
 	{ path: "/sobre/", changefreq: "monthly", priority: "0.5" },
 	{ path: "/sobre/contribuir/", changefreq: "monthly", priority: "0.4" },

@@ -15,14 +15,21 @@ interface Props {
 	note?: string;
 	/** id of the heading, for the `aria-labelledby` of the folded section. */
 	headingId?: string;
+	/**
+	 * Heading level of the summary. In the ficha's "Para profundizar"
+	 * appendix it is an h3 (under the appendix h2); on a law page without a
+	 * ficha, the fold is a top-level section and the title is an h2.
+	 */
+	level?: 2 | 3;
 }
-const { fold, title, note, headingId } = Astro.props;
+const { fold, title, note, headingId, level = 3 } = Astro.props;
+const Heading = `h${level}` as "h2" | "h3";
 ---
 
 {fold ? (
 	<details class="ficha-fold">
 		<summary>
-			<h3 class="ficha-fold-title" id={headingId}>{title}</h3>
+			<Heading class="ficha-fold-title" id={headingId}>{title}</Heading>
 			{note && <span class="ficha-fold-note">{note}</span>}
 			<span class="ficha-fold-icon" aria-hidden="true"></span>
 		</summary>

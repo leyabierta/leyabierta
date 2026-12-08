@@ -1,0 +1,160 @@
+---
+/**
+ * Hallazgos estructurales del linter de referencias.
+ *
+ * Son comprobaciones sobre la estructura del texto —una cita a un artículo
+ * que no existe, dos bloques con la misma numeración, una norma citada que
+ * figura como derogada—, no juicios sobre su contenido. El aviso al pie lo
+ * dice explícitamente para que ninguna fila se lea como una interpretación
+ * jurídica.
+ *
+ * Se muestran primero las comprobaciones estructurales (las que pueden ser
+ * completas) y se deja el resto tras un desplegable: una ley con veinte
+ * avisos de cobertura no debe enterrar dos referencias rotas.
+ */
+import type { BuildFinding } from "../../lib/manifest.ts";
+import { countBases, sortFindings } from "../../lib/findings.ts";
+import FindingCard from "./FindingCard.astro";
+
+interface Props {
+	findings: BuildFinding[];
+	/** "h2" en una página propia, "h4" dentro de una ficha. */
+	level?: "h2" | "h4";
+	/** Muestra la base de cada hallazgo (structural | mechanical). */
+	showBasis?: boolean;
+	/** Base de la página de texto, o null si no se genera. */
+	textBase?: string | null;
+	/** Título corto de norma citada → id de la ley, cuando no es ambiguo. */
+	lawLinks?: ReadonlyMap<string, string>;
+}
+
+const {
+	findings,
+	level = "h4",
+	showBasis = false,
+	textBase = null,
+	lawLinks = new Map(),
+} = Astro.props;
+const Heading = level;
+
+const ordered = sortFindings(findings);
+const { structural, mechanical } = countBases(ordered);
+const VISIBLE = 5;
+const visible = ordered.slice(0, VISIBLE);
+const rest = ordered.slice(VISIBLE);
+---
+
+<div class="section findings-section">
+	<Heading class="section-heading">Revisión estructural</Heading>
+	<p class="findings-intro">
+		Comprobaciones automáticas de estructura: citas a artículos que no
+		existen, numeraciones repetidas o normas citadas que ya no están
+		vigentes. No valoran el contenido de la ley.
+	</p>
+
+	<p class="findings-summary">
+		{structural > 0 && (
+			<>
+				<strong>{structural}</strong>
+				{structural === 1 ? " comprobación estructural" : " comprobaciones estructurales"}
+			</>
+		)}
+		{structural > 0 && mechanical > 0 && " · "}
+		{mechanical > 0 && (
+			<span class="findings-summary-muted">
+				{mechanical}
+				{mechanical === 1 ? " pista según metadatos" : " pistas según metadatos"}
+			</span>
+		)}
+	</p>
+
+	<div class="findings-list">
+		{visible.map((finding, index) => (
+			<FindingCard
+				finding={finding}
+				anchorId={`hallazgo-${index + 1}`}
+				{textBase}
+				{lawLinks}
+				{showBasis}
+			/>
+		))}
+	</div>
+
+	{rest.length > 0 && (
+		<details class="findings-rest">
+			<summary>
+				Ver {rest.length}
+				{rest.length === 1 ? " hallazgo más" : " hallazgos más"}
+			</summary>
+			<div class="findings-list findings-list-rest">
+				{rest.map((finding, index) => (
+					<FindingCard
+						finding={finding}
+						anchorId={`hallazgo-${VISIBLE + index + 1}`}
+							{textBase}
+						{lawLinks}
+						{showBasis}
+					/>
+				))}
+			</div>
+		</details>
+	)}
+
+	<p class="findings-note">
+		Referencia y numeración son comprobaciones estructurales completas;
+		vigencia y cobertura dependen de los metadatos del corpus y pueden ser
+		incompletas. Un hallazgo señala un punto que merece revisión humana, no
+		una interpretación jurídica.
+	</p>
+</div>
+
+<style>
+	.findings-intro,
+	.findings-note {
+		margin: 0 0 1rem;
+		font-size: 0.875rem;
+		line-height: 1.6;
+		color: var(--text-muted);
+	}
+	.findings-note {
+		margin: 1rem 0 0;
+		font-size: 0.8125rem;
+	}
+	.findings-summary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 0.5rem;
+		margin: 0 0 1rem;
+		padding: 0.5rem 0.75rem;
+		border-radius: 4px;
+		background: var(--accent-faint);
+		font-size: 0.8125rem;
+		color: var(--text-secondary);
+	}
+	.findings-summary strong {
+		color: var(--text);
+		font-variant-numeric: tabular-nums;
+	}
+	.findings-summary-muted {
+		color: var(--text-muted);
+	}
+	.findings-list {
+		display: grid;
+		gap: 0.75rem;
+	}
+	.findings-rest {
+		margin-top: 0.75rem;
+	}
+	.findings-rest > summary {
+		cursor: pointer;
+		font-size: 0.875rem;
+		color: var(--accent-light);
+		padding: 0.25rem 0;
+	}
+	.findings-rest > summary:hover {
+		text-decoration: underline;
+	}
+	.findings-list-rest {
+		margin-top: 0.75rem;
+	}
+</style>

@@ -246,6 +246,12 @@ Reformas filtradas por materias y jurisdicción del usuario. La jurisdicción se
 \`GET /v1/omnibus\` — Lista de leyes ómnibus recientes
 \`GET /v1/omnibus/:normId\` — Detalle con desglose por temas
 
+### Hallazgos estructurales
+\`GET /v1/laws/:id/findings\` — Hallazgos de una ley (citas a artículos inexistentes, numeraciones repetidas, normas citadas derogadas o fuera del corpus)
+\`GET /v1/findings?kind=dangling&family=reference&jurisdiction=es&limit=50&offset=0\` — Índice entre leyes
+
+Son comprobaciones automáticas sobre la estructura del texto, no sobre su significado: \`basis: "structural"\` indica una comprobación completa y \`basis: "mechanical"\` una que depende de metadatos del corpus y puede ser incompleta.
+
 ## Formato de datos
 
 Cada ley tiene frontmatter YAML con:

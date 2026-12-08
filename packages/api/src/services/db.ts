@@ -86,6 +86,45 @@ export interface ReformRow {
 	source_id: string;
 }
 
+/**
+ * One structural-linter finding (`ref_findings`, written by `bun run refs
+ * --db`). `char_offset` is the position of the citation inside the block
+ * text; `context` is the window around it, already collapsed to one line.
+ */
+export interface RefFindingRow {
+	norm_id: string;
+	block_id: string;
+	family: string;
+	kind: string;
+	basis: string;
+	citation: string;
+	target: string;
+	message: string;
+	context: string;
+	char_offset: number;
+}
+
+/** Finding joined to its block (for the per-law view). */
+export interface RefFindingWithBlockRow extends RefFindingRow {
+	block_title: string | null;
+	block_type: string | null;
+	position: number | null;
+}
+
+/** Finding joined to its norm (for the cross-corpus index). */
+export interface RefFindingWithNormRow extends RefFindingRow {
+	short_title: string;
+	title: string;
+	jurisdiction: string;
+	status: string;
+}
+
+export interface FindingFilters {
+	kind?: string;
+	family?: string;
+	jurisdiction?: string;
+}
+
 export interface ReformBlockRow {
 	block_id: string;
 }
@@ -779,6 +818,96 @@ export class DbService {
 			conditions.push("id IN (SELECT norm_id FROM citizen_tags WHERE tag = ?)");
 			params.push(filters.citizen_tag);
 		}
+	}
+
+	/**
+	 * Structural-linter findings for one norm, joined to their blocks so the
+	 * caller can render the article heading without a second query. Ordered
+	 * by family, kind and position in the text: the same order the CLI report
+	 * uses.
+	 */
+	getFindings(normId: string): RefFindingWithBlockRow[] {
+		return this.db
+			.query<RefFindingWithBlockRow, [string]>(
+				`SELECT f.*, b.title AS block_title, b.block_type, b.position
+				 FROM ref_findings f
+				 LEFT JOIN blocks b
+				   ON b.norm_id = f.norm_id AND b.block_id = f.block_id
+				 WHERE f.norm_id = ?
+				 ORDER BY (f.basis = 'structural') DESC, f.family, f.kind, f.char_offset, f.target`,
+			)
+			.all(normId);
+	}
+
+	/** Cross-corpus finding index with optional filters. */
+	listFindings(
+		filters: FindingFilters,
+		limit: number,
+		offset: number,
+	): { data: RefFindingWithNormRow[]; total: number } {
+		const conditions: string[] = [];
+		const params: SQLQueryBindings[] = [];
+
+		if (filters.kind) {
+			conditions.push("f.kind = ?");
+			params.push(filters.kind);
+		}
+		if (filters.family) {
+			conditions.push("f.family = ?");
+			params.push(filters.family);
+		}
+		if (filters.jurisdiction) {
+			conditions.push("n.jurisdiction = ?");
+			params.push(filters.jurisdiction);
+		}
+
+		const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+		const total = this.db
+			.query<{ count: number }, SQLQueryBindings[]>(
+				`SELECT count(*) AS count FROM ref_findings f
+				 JOIN norms n ON n.id = f.norm_id ${where}`,
+			)
+			.get(...params);
+
+		const data = this.db
+			.query<RefFindingWithNormRow, SQLQueryBindings[]>(
+				`SELECT f.*, n.short_title, n.title, n.jurisdiction, n.status
+				 FROM ref_findings f
+				 JOIN norms n ON n.id = f.norm_id
+				 ${where}
+				 ORDER BY n.short_title, (f.basis = 'structural') DESC, f.family, f.kind, f.char_offset
+				 LIMIT ? OFFSET ?`,
+			)
+			.all(...params, limit, offset);
+
+		return { data, total: total?.count ?? 0 };
+	}
+
+	/**
+	 * Findings for the static build, keyed by norm: the site bakes them into
+	 * each law page instead of fetching per page. Sparse by nature (most norms
+	 * have none), so this stays small next to the article-summaries manifest.
+	 */
+	getFindingsManifest(): Record<string, RefFindingWithBlockRow[]> {
+		const rows = this.db
+			.query<RefFindingWithBlockRow, []>(
+				`SELECT f.norm_id, f.block_id, f.family, f.kind, f.basis, f.citation,
+				        f.target, f.message, f.context, f.char_offset,
+				        b.title AS block_title, b.block_type, b.position
+				 FROM ref_findings f
+				 LEFT JOIN blocks b
+				   ON b.norm_id = f.norm_id AND b.block_id = f.block_id
+				 ORDER BY f.norm_id, (f.basis = 'structural') DESC, f.family, f.kind, f.char_offset`,
+			)
+			.all();
+
+		const manifest: Record<string, RefFindingWithBlockRow[]> = {};
+		for (const row of rows) {
+			const bucket = manifest[row.norm_id];
+			if (bucket) bucket.push(row);
+			else manifest[row.norm_id] = [row];
+		}
+		return manifest;
 	}
 
 	getBlocks(normId: string): BlockRow[] {
@@ -1721,6 +1850,8 @@ export class DbService {
 			string,
 			Array<{ date: string; source: string; headline: string; summary: string }>
 		>;
+		/** Structural-linter findings; empty for most norms. */
+		findings: Record<string, RefFindingWithBlockRow[]>;
 	} {
 		// 1. All norms with citizen_summary
 		const summaryRows = this.db
@@ -1852,7 +1983,12 @@ export class DbService {
 			});
 		}
 
-		return { citizens, omnibus, reforms };
+		return {
+			citizens,
+			omnibus,
+			reforms,
+			findings: this.getFindingsManifest(),
+		};
 	}
 
 	/**

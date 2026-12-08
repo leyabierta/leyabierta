@@ -1,0 +1,495 @@
+---
+/**
+ * /hallazgos — leyes con hallazgos estructurales del linter de referencias.
+ *
+ * Los datos vienen del build manifest (`findings`), generado por la API a
+ * partir de `ref_findings`. Sin manifest (desarrollo local) la página explica
+ * cómo generarlos en lugar de romper el build.
+ */
+import { getCollection } from "astro:content";
+import Base from "../../layouts/Base.astro";
+import { loadManifest, type BuildFinding } from "../../lib/manifest.ts";
+import { FINDING_KIND_META } from "../../lib/findings.ts";
+
+const KIND_LABELS: Record<string, string> = {
+	dangling: "Referencias rotas",
+	duplicate: "Numeraciones repetidas",
+	"target-derogated": "Normas derogadas citadas",
+	"not-in-corpus": "Normas fuera del corpus",
+};
+
+const KIND_DESCRIPTIONS: Record<string, string> = {
+	dangling:
+		"El texto remite a un artículo o disposición que no existe en la norma citada. La comprobación es completa.",
+	duplicate:
+		"Dos bloques del mismo instrumento llevan la misma designación. La comprobación es completa.",
+	"target-derogated":
+		"La norma citada figura como derogada en el corpus. Depende de los metadatos y puede estar incompleta.",
+	"not-in-corpus":
+		"La norma citada no está entre las analizadas, así que no se puede comprobar su contenido.",
+};
+
+const manifest = loadManifest();
+const findingsByNorm: Record<string, BuildFinding[]> = manifest?.findings ?? {};
+
+const titles = new Map<string, { titulo: string; jurisdiccion: string; estado: string }>();
+for (const entry of await getCollection("laws")) {
+	const d = entry.data;
+	if (!titles.has(d.identificador)) {
+		titles.set(d.identificador, {
+			titulo: d.titulo,
+			jurisdiccion: d.jurisdiccion,
+			estado: d.estado,
+		});
+	}
+}
+
+const byKind = new Map<string, number>();
+let totalFindings = 0;
+let structuralTotal = 0;
+let mechanicalTotal = 0;
+const laws = Object.entries(findingsByNorm)
+	.map(([id, findings]) => {
+		const counts = new Map<string, number>();
+		for (const finding of findings) {
+			counts.set(finding.kind, (counts.get(finding.kind) ?? 0) + 1);
+			byKind.set(finding.kind, (byKind.get(finding.kind) ?? 0) + 1);
+			totalFindings++;
+			if (finding.basis === "structural") structuralTotal++;
+			else mechanicalTotal++;
+		}
+		return {
+			id,
+			title: titles.get(id)?.titulo ?? id,
+			jurisdiccion: titles.get(id)?.jurisdiccion ?? "",
+			estado: titles.get(id)?.estado ?? "",
+			count: findings.length,
+			// Los hallazgos estructurales (una cita rota, una numeración
+			// repetida) manda sobre las pistas mecánicas al ordenar: una ley
+			// con veinte avisos de "norma fuera del corpus" no es más
+			// problemática que una con dos referencias rotas.
+			structural: findings.filter((finding) => finding.basis === "structural")
+				.length,
+			counts,
+		};
+	})
+	.filter((law) => law.count > 0)
+	.sort(
+		(a, b) =>
+			b.structural - a.structural ||
+			b.count - a.count ||
+			a.title.localeCompare(b.title),
+	);
+
+const MAX_LISTED = 300;
+const listed = laws.slice(0, MAX_LISTED);
+const hidden = laws.length - listed.length;
+const kinds = [...byKind.entries()].sort((a, b) => b[1] - a[1]);
+---
+
+<Base
+	title="Hallazgos estructurales en la legislación española"
+	description="Comprobaciones automáticas de estructura sobre las leyes españolas: referencias a artículos inexistentes, numeraciones repetidas y normas citadas que ya no están vigentes."
+	canonicalUrl="/hallazgos/"
+>
+	<section class="hero">
+		<div class="hero-inner">
+			<p class="kicker">REVISIÓN ESTRUCTURAL</p>
+			<h1>Hallazgos en el texto de las leyes.</h1>
+			<p class="lede">
+				Comprobaciones automáticas sobre la estructura de cada norma, no sobre
+				su contenido: si el artículo citado existe, si una numeración se
+				repite o si la norma citada sigue vigente.
+			</p>
+		</div>
+	</section>
+
+	<div class="page-body">
+		<section class="section" id="que-es">
+			<p class="section-kicker">QUÉ ES</p>
+			<h2>Una revisión, no una interpretación</h2>
+			<p class="section-desc">
+				El linter lee cada ley consolidada y comprueba cuatro cosas
+				verificables sin interpretar el contenido: referencias a artículos o
+				disposiciones que no existen, designaciones que se repiten en el
+				mismo instrumento, normas citadas que figuran como derogadas y normas
+				citadas que no están en el corpus. Las dos primeras se comprueban por
+				completo; las dos últimas dependen de metadatos y pueden ser
+				incompletas.
+			</p>
+			<p class="section-desc">
+				Un hallazgo no afirma que una ley esté mal redactada ni qué debería
+				decir: señala un punto del texto que merece revisión humana. El
+				análisis se apoya en el texto publicado en el BOE y se actualiza con
+				cada ingesta.
+			</p>
+		</section>
+
+		{manifest ? (
+			<>
+				<section class="section" id="resumen">
+					<p class="section-kicker">RESUMEN</p>
+					<h2>Qué ha encontrado</h2>
+					<div class="summary-grid">
+						<div class="summary-card">
+							<div class="summary-value">{laws.length.toLocaleString("es-ES")}</div>
+							<div class="summary-label">Leyes con hallazgos</div>
+						</div>
+						<div class="summary-card">
+							<div class="summary-value">{totalFindings.toLocaleString("es-ES")}</div>
+							<div class="summary-label">Hallazgos en total</div>
+						</div>
+						<div class="summary-card">
+							<div class="summary-value">{structuralTotal.toLocaleString("es-ES")}</div>
+							<div class="summary-label">Comprobaciones estructurales</div>
+						</div>
+						<div class="summary-card">
+							<div class="summary-value">{mechanicalTotal.toLocaleString("es-ES")}</div>
+							<div class="summary-label">Pistas según metadatos</div>
+						</div>
+					</div>
+					<ul class="finding-kinds">
+						{kinds.map(([kind, count]) => (
+							<li>
+								<div class="finding-kind-head">
+									<span class="finding-kind">{KIND_LABELS[kind] ?? kind}</span>
+									<span class="finding-count">{count.toLocaleString("es-ES")}</span>
+								</div>
+								<p class="finding-kind-desc">
+									{KIND_DESCRIPTIONS[kind] ?? FINDING_KIND_META[kind]?.description ?? ""}
+								</p>
+							</li>
+						))}
+					</ul>
+				</section>
+
+				<section class="section" id="leyes">
+					<p class="section-kicker">POR LEY</p>
+					<h2>Leyes con más hallazgos estructurales</h2>
+					{laws.length === 0 ? (
+						<p class="section-desc">
+							No hay hallazgos en el corpus actual. Es un buen resultado, no un
+							error de carga.
+						</p>
+					) : (
+						<>
+							<ul class="finding-laws">
+								{listed.map((law) => (
+									<li>
+										<a href={`/leyes/${law.id}/#hallazgos`}>{law.title}</a>
+										<span class="finding-law-count">{law.structural}</span>
+										<span class="finding-law-kinds">
+											{[...law.counts.entries()]
+												.map(([kind, n]) => `${KIND_LABELS[kind] ?? kind}: ${n}`)
+												.join(" · ")}
+										</span>
+									</li>
+								))}
+							</ul>
+							{hidden > 0 && (
+								<p class="section-desc">
+									Y {hidden.toLocaleString("es-ES")} leyes más con algún
+									hallazgo.
+								</p>
+							)}
+						</>
+					)}
+				</section>
+					<section class="section" id="como-comprobar">
+						<p class="section-kicker">CÓMO COMPROBARLO</p>
+						<h2>Un hallazgo, paso a paso</h2>
+						<p class="section-desc">
+							Cada tarjeta señala lo que se comprobó, el texto exacto y por
+							dónde seguir. Este es un ejemplo real del informe.
+						</p>
+						<figure class="example">
+							<div class="example-top">
+								<span class="example-kind">Referencia rota</span>
+								<span class="example-basis">estructural</span>
+							</div>
+							<p class="example-message">
+								La referencia a «artículo 384» no encuentra ese bloque en
+								«Ley 30/1992».
+							</p>
+							<blockquote class="example-context">
+								…podrán presentarse en la Dependencia del Área de Agricultura y
+								Pesca de la Subdelegación del Gobierno en Almería, así como en
+								cualquiera de los lugares previstos en
+								<mark>el artículo 384</mark> de la Ley 30/1992, de 26 de
+								noviembre, de Régimen Jurídico de las Administraciones Públicas y
+								Procedimiento Administrativo Común.
+							</blockquote>
+							<figcaption class="example-meta">
+								<a href="/leyes/BOE-A-1998-22628/#hallazgos">
+									Orden de 8 de septiembre de 1998 →
+								</a>
+								<a
+									href="https://www.boe.es/buscar/act.php?id=BOE-A-1992-26318"
+									rel="noopener"
+								>
+									Ley 30/1992 en el BOE →
+								</a>
+							</figcaption>
+						</figure>
+						<ol class="example-steps">
+							<li>
+								<strong>Qué se comprobó.</strong> La Orden cita el «artículo
+								384» de la Ley 30/1992. Esa ley llega al artículo 146: el bloque
+								no existe.
+							</li>
+							<li>
+								<strong>El texto exacto.</strong> El contexto es el que publica
+								el BOE; la cita va resaltada, sin reescribirla.
+							</li>
+							<li>
+								<strong>Dónde seguir.</strong> En la Ley 30/1992, los lugares
+								de presentación de solicitudes están en el artículo{" "}
+								<strong>38.4</strong>. El enlace a la norma citada lleva a su
+								página, y cada hallazgo tiene un enlace permanente.
+							</li>
+						</ol>
+						<p class="api-note">
+							El índice completo también está disponible como{" "}
+							<a href="https://api.leyabierta.es/v1/findings">JSON en la API</a>.
+						</p>
+					</section>
+			</>
+		) : (
+			<section class="section" id="sin-datos">
+				<p class="section-kicker">SIN DATOS</p>
+				<h2>El informe no está disponible en este build</h2>
+				<p class="section-desc">
+					Los hallazgos se generan con <code>bun run refs --db</code> y se
+					reparten al build estático a través del manifest de la API. Si ves
+					esta página en desarrollo local, ejecuta el linter y vuelve a
+					construir con el manifest.
+				</p>
+			</section>
+		)}
+	</div>
+</Base>
+
+<style>
+	.page-body {
+		max-width: 52rem;
+		margin: 0 auto;
+		padding: 0 1.5rem 5rem;
+	}
+	.hero {
+		background: var(--surface);
+		border-bottom: 1px solid var(--border);
+		padding: 4rem 1.5rem 3.5rem;
+	}
+	.hero-inner {
+		max-width: 52rem;
+		margin: 0 auto;
+	}
+	.kicker {
+		font-family: var(--font-mono);
+		font-size: 0.6875rem;
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+		color: var(--text-muted);
+		margin: 0 0 1rem;
+	}
+	.hero h1 {
+		font-family: var(--font-serif);
+		font-size: clamp(1.875rem, 5vw, 3rem);
+		font-weight: 700;
+		line-height: 1.1;
+		letter-spacing: -0.02em;
+		color: var(--text);
+		margin: 0 0 1rem;
+	}
+	.lede {
+		font-size: 1.125rem;
+		line-height: 1.55;
+		color: var(--text-secondary);
+		margin: 0;
+	}
+	.section {
+		padding: 4rem 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.section:last-child {
+		border-bottom: none;
+	}
+	.section-kicker {
+		font-family: var(--font-mono);
+		font-size: 0.6875rem;
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+		color: var(--text-muted);
+		margin: 0 0 0.75rem;
+	}
+	.section h2 {
+		font-family: var(--font-serif);
+		font-size: 1.5rem;
+		font-weight: 600;
+		color: var(--text);
+		margin: 0 0 1rem;
+		line-height: 1.25;
+	}
+	.section-desc {
+		font-size: 0.9375rem;
+		line-height: 1.65;
+		color: var(--text-secondary);
+		margin: 0 0 2rem;
+	}
+
+	.summary-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+		gap: 1rem;
+		margin: 1.25rem 0 0;
+		max-width: 34rem;
+	}
+	.summary-card {
+		padding: 1rem 1.25rem;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+	}
+	.summary-value {
+		font-family: var(--font-serif);
+		font-size: 1.75rem;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
+	.summary-label {
+		margin-top: 0.125rem;
+		font-size: 0.8125rem;
+		color: var(--text-muted);
+	}
+	.finding-kinds {
+		list-style: none;
+		margin: 1.5rem 0 0;
+		padding: 0;
+		display: grid;
+		gap: 0.5rem;
+		max-width: 34rem;
+	}
+	.finding-kinds li {
+		padding-bottom: 0.625rem;
+		border-bottom: 1px solid var(--border);
+		font-size: 0.9375rem;
+	}
+	.finding-kind-head {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+	.finding-kind-desc {
+		margin: 0.125rem 0 0;
+		font-size: 0.8125rem;
+		line-height: 1.55;
+		color: var(--text-muted);
+	}
+	.finding-count {
+		font-variant-numeric: tabular-nums;
+		color: var(--text-muted);
+	}
+
+	.example {
+		margin: 1.25rem 0 1.5rem;
+		padding: 1rem 1.125rem;
+		border: 1px solid var(--border-light);
+		border-left: 3px solid var(--danger);
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--danger-bg) 42%, var(--surface));
+	}
+	.example-top {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-bottom: 0.5rem;
+	}
+	.example-kind {
+		font-family: var(--font-mono);
+		font-size: 0.6875rem;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--danger);
+	}
+	.example-basis {
+		font-size: 0.6875rem;
+		color: var(--text-muted);
+		border: 1px solid var(--border-light);
+		border-radius: 999px;
+		padding: 0 0.5rem;
+	}
+	.example-message {
+		margin: 0;
+		font-size: 0.9375rem;
+		line-height: 1.55;
+	}
+	.example-context {
+		margin: 0.625rem 0 0;
+		padding: 0.5rem 0 0.5rem 0.875rem;
+		border-left: 2px solid var(--border);
+		font-size: 0.875rem;
+		line-height: 1.6;
+		color: var(--text-secondary);
+	}
+	.example-context mark {
+		background: var(--accent-bg);
+		color: inherit;
+		padding: 0.05em 0.15em;
+		border-radius: 2px;
+		border-bottom: 2px solid var(--accent-light);
+	}
+	.example-meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 1.25rem;
+		margin-top: 0.625rem;
+		font-size: 0.8125rem;
+	}
+	.example-steps {
+		margin: 0;
+		padding-left: 1.25rem;
+		display: grid;
+		gap: 0.5rem;
+		font-size: 0.9375rem;
+		line-height: 1.6;
+		color: var(--text-secondary);
+	}
+	.example-steps strong {
+		color: var(--text);
+	}
+	.api-note {
+		margin: 1.25rem 0 0;
+		font-size: 0.8125rem;
+		color: var(--text-muted);
+	}
+	.finding-laws {
+		list-style: none;
+		margin: 1.25rem 0 0;
+		padding: 0;
+		display: grid;
+		gap: 0.75rem;
+	}
+	.finding-laws li {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 0.25rem 1rem;
+		padding-bottom: 0.75rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.finding-laws a {
+		font-weight: 600;
+	}
+	.finding-law-count {
+		font-variant-numeric: tabular-nums;
+		color: var(--text-muted);
+	}
+	.finding-law-kinds {
+		grid-column: 1 / -1;
+		font-size: 0.8125rem;
+		color: var(--text-muted);
+	}
+	code {
+		font-family: var(--font-mono);
+		font-size: 0.875em;
+	}
+</style>

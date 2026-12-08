@@ -5,6 +5,7 @@ import Base from "../../layouts/Base.astro";
 import Ficha from "../../components/ficha/Ficha.astro";
 import FichaAppendix from "../../components/ficha/FichaAppendix.astro";
 import FichaFold from "../../components/ficha/FichaFold.astro";
+import FindingsSection from "../../components/ficha/FindingsSection.astro";
 import { escapeHtml, safeJsonLd } from "../../lib/escape";
 import { getLaw } from "../../lib/api.ts";
 import {
@@ -33,6 +34,7 @@ import {
 	STATUS_LABELS,
 } from "../../lib/law-labels.ts";
 import { lawBody, renderLawHtml } from "../../lib/law-text.ts";
+import { buildLawLinkIndex } from "../../lib/findings.ts";
 import {
 	fichaSeoTitle,
 	getFicha,
@@ -126,11 +128,17 @@ export async function getStaticPaths() {
 			.map((x) => ({ id: x.l.id, titulo: x.l.titulo }));
 	}
 
+	// Título corto → id de la ley, para que un hallazgo pueda enlazar la norma
+	// que cita. Solo incluye títulos cortos únicos: dos leyes autonómicas
+	// homónimas quedan fuera y se muestran como texto.
+	const lawLinks = buildLawLinkIndex(byId.values());
+
 	return laws.map((entry) => ({
 		params: { id: entry.data.identificador },
 		props: {
 			entry,
 			allIds,
+			lawLinks,
 			related: relatedFor(
 				entry.data.identificador,
 				materiasFor(entry.data.identificador, entry.data.materias),
@@ -140,7 +148,7 @@ export async function getStaticPaths() {
 	}));
 }
 
-const { entry, allIds, related } = Astro.props;
+const { entry, allIds, related, lawLinks } = Astro.props;
 const { id } = Astro.params;
 const law = entry.data;
 // Never read law.ultima_actualizacion directly: it can lag the reforms list or
@@ -211,14 +219,24 @@ if (articlePairs?.some(([, s]) => s)) {
 // Old links to "/leyes/<id>/#articulo-14" land on that article's entry (its
 // `id`) and the script at the bottom forwards them to the article's link.
 const articleLinkAttrs = BUILD_TEXT_PAGES ? "" : ' target="_blank" rel="noopener"';
-// Pre-rendered as one string: as Astro template nodes every element would
-// also carry a scoped-style attribute (~90 bytes per article on big codes).
-const articleListHtml = articleItems
-	.map(
-		(a) =>
-			`<li${a.anchor ? ` id="${escapeHtml(a.anchor)}"` : ""}><h3><a href="${escapeHtml(a.href)}"${articleLinkAttrs}>${escapeHtml(a.label)}</a></h3><p>${escapeHtml(a.summary)}</p></li>`,
-	)
+// The page opens with a short list; the rest is one click away.
+const REFORMS_VISIBLE = 2;
+const ARTICLES_VISIBLE = 6;
+const REFERENCING_VISIBLE = 6;
+// Pre-rendered as strings: as Astro template nodes every element would also
+// carry a scoped-style attribute (~90 bytes per article on big codes).
+const articleItemHtml = (a: (typeof articleItems)[number]) =>
+	`<li${a.anchor ? ` id="${escapeHtml(a.anchor)}"` : ""}><h3><a href="${escapeHtml(a.href)}"${articleLinkAttrs}>${escapeHtml(a.label)}</a></h3><p>${escapeHtml(a.summary)}</p></li>`;
+const articleShownHtml = articleItems
+	.slice(0, ARTICLES_VISIBLE)
+	.map(articleItemHtml)
 	.join("");
+const articleRestItems = articleItems.slice(ARTICLES_VISIBLE);
+const articleRestHtml = articleRestItems.map(articleItemHtml).join("");
+
+// Structural-linter findings, baked into the build manifest. Sparse: most
+// norms have none, and the section is omitted entirely when there are none.
+const findings = manifest?.findings?.[id!] ?? [];
 
 // AI headline/summary per reform, looked up by date + reforming norm.
 const reformSummaries = new Map(
@@ -258,6 +276,22 @@ const notas = law.notas ?? [];
 const refsAnt = law.referencias_anteriores ?? [];
 const refsPost = law.referencias_posteriores ?? [];
 const articleCount = law.articulos ?? 0;
+
+// Summary line of the folded "Información general": what a click reveals,
+// with the norm count only when there is something to count.
+const normativeRefs = refsAnt.length + refsPost.length + related.length;
+const infoNoteParts = ["Tipo", "vigencia"];
+if (materias.length > 0) infoNoteParts.push("temas");
+if (notas.length > 0) infoNoteParts.push("notas");
+if (normativeRefs > 0) {
+	infoNoteParts.push(
+		`${normativeRefs.toLocaleString("es-ES")} ${normativeRefs === 1 ? "norma relacionada" : "normas relacionadas"}`,
+	);
+}
+const infoNote =
+	infoNoteParts.length === 1
+		? infoNoteParts[0]
+		: `${infoNoteParts.slice(0, -1).join(", ")} y ${infoNoteParts[infoNoteParts.length - 1]}`;
 
 // ── SEO: generate abbreviation variants (e.g. "RD 769/87") ──
 const RANK_ABBREVS: Record<string, string> = {
@@ -365,6 +399,9 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 		]
 	})} />
 	<style>
+		.findings-more { margin: 0.75rem 0 0; font-size: 0.8125rem; }
+		.findings-more a { color: var(--accent); }
+
 		.back-link { font-size: 0.8125rem; color: var(--text-muted); }
 		.back-link:hover { color: var(--text-secondary); }
 
@@ -485,6 +522,59 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 		.timeline-date { font-weight: 600; font-size: 0.8125rem; }
 		.timeline-detail { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.125rem; }
 		.timeline-link { font-size: 0.75rem; margin-top: 0.25rem; display: inline-block; padding: 0.8rem 0; margin-bottom: -0.8rem; }
+
+		/* ── Folds: "Mostrar…" rows ── */
+		details.more { margin-top: 0.75rem; }
+		details.more > summary {
+			display: flex;
+			align-items: center;
+			gap: 0.5rem;
+			padding: 0.8125rem 1rem;
+			list-style: none;
+			cursor: pointer;
+			background: var(--surface);
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			font-family: var(--font-sans);
+			font-size: 0.9375rem;
+			font-weight: 600;
+			line-height: 1.4;
+			color: var(--accent);
+		}
+		details.more > summary::-webkit-details-marker { display: none; }
+		details.more > summary:hover { background: var(--accent-faint); border-color: var(--accent-light); }
+		details.more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		details.more > summary::after {
+			content: "";
+			margin-left: auto;
+			flex: none;
+			width: 0.5rem;
+			height: 0.5rem;
+			border-right: 1.5px solid currentColor;
+			border-bottom: 1.5px solid currentColor;
+			transform: rotate(45deg);
+			transition: transform 120ms ease;
+		}
+		details.more[open] > summary::after { transform: rotate(-135deg); }
+		details.more > ol, details.more > ul { margin: 0; }
+		details.more > ol > :global(li:first-child) { padding-top: 0.875rem; }
+		/* The rest of a timeline is not the newest entry: its dot stays hollow. */
+		.timeline-rest > .timeline-item:first-child .timeline-dot { border-color: var(--border); background: var(--bg); }
+
+		/* ── Revisión estructural ── */
+		#hallazgos { margin: 2.5rem 0 2rem; }
+		#hallazgos :global(h2.section-heading) {
+			font-family: var(--font-serif);
+			font-size: 1.25rem;
+			font-weight: 700;
+			color: var(--text);
+			margin: 0 0 0.5rem;
+			padding-bottom: 0.5rem;
+			border-bottom: 1px solid var(--border-light);
+		}
+
+		/* Inside the folded appendix the card is content, not another card. */
+		.technical-details.inside-fold .card { background: none; border: none; padding: 0; margin-bottom: 1.5rem; }
 
 		/* ── Follow card ── */
 		.follow-card {
@@ -776,7 +866,7 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 					{reforms.length - 1} {reforms.length - 1 === 1 ? "modificación" : "modificaciones"} desde su publicación, de la más reciente a la más antigua.
 				</p>
 				<ul class="timeline">
-					{reforms.map((reform, i) => {
+					{reforms.slice(0, REFORMS_VISIBLE).map((reform, i) => {
 						const isOriginal = i === reforms.length - 1;
 						// Link to the reform's canonical URL form (path for the
 						// experiment cohort, query for the rest) so internal links and
@@ -802,6 +892,39 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 						);
 					})}
 				</ul>
+				{reforms.length > REFORMS_VISIBLE && (
+					<details class="more">
+						<summary>
+							{reforms.length - REFORMS_VISIBLE === 1
+								? "Mostrar la entrada anterior"
+								: `Mostrar las ${(reforms.length - REFORMS_VISIBLE).toLocaleString("es-ES")} entradas anteriores`}
+						</summary>
+						<ul class="timeline timeline-rest">
+							{reforms.slice(REFORMS_VISIBLE).map((reform, i) => {
+								const index = i + REFORMS_VISIBLE;
+								const isOriginal = index === reforms.length - 1;
+								const canonical = reformCanonicalPath(id, reform.fecha);
+								const reformaUrl = !isOriginal
+									? `${canonical}${canonical.includes("?") ? "&" : "?"}from=law`
+									: null;
+								const rs = isOriginal ? undefined : reformSummaries.get(`${reform.fecha}|${reform.fuente}`);
+								return (
+									<li class="timeline-item">
+										<div class="timeline-dot"></div>
+										<div class="timeline-date">{formatDate(reform.fecha)}</div>
+										{rs?.headline && <p class="reform-headline">{rs.headline}</p>}
+										{rs?.summary && <p class="reform-summary">{rs.summary}</p>}
+										<div class="timeline-detail">
+											{isOriginal ? 'Versión original' : `Reforma`}
+											{' '}<span style="font-family:var(--font-mono);font-size:0.6875rem">{reform.fuente}</span>
+										</div>
+										{reformaUrl && <a href={reformaUrl} class="timeline-link">Ver qué cambió &rarr;</a>}
+									</li>
+								);
+							})}
+						</ul>
+					</details>
+				)}
 			</>
 		)}
 	</section>
@@ -832,7 +955,17 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 					: "Pulsa en un artículo para leer su texto oficial en el BOE."}
 			</p>
 			)}
-			<ol class="art-list" set:html={articleListHtml} />
+			<ol class="art-list" set:html={articleShownHtml} />
+			{articleRestItems.length > 0 && (
+				<details class="more">
+					<summary>
+						{articleRestItems.length === 1
+							? "Mostrar el artículo restante"
+							: `Mostrar los ${articleRestItems.length.toLocaleString("es-ES")} artículos restantes`}
+					</summary>
+					<ol class="art-list" start={ARTICLES_VISIBLE + 1} set:html={articleRestHtml} />
+				</details>
+			)}
 			{ficha && (
 				<p class="ai-note">
 					Estos resúmenes están escritos en lenguaje sencillo y generados con IA a partir del texto
@@ -844,19 +977,34 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 		</FichaFold>
 	)}
 
+	{findings.length > 0 && (
+		<div id="hallazgos">
+			<FindingsSection
+				findings={findings}
+				level={ficha ? "h4" : "h2"}
+				showBasis
+				textBase={BUILD_TEXT_PAGES ? lawTextPath(id!) : null}
+				{lawLinks}
+			/>
+			<p class="findings-more">
+				<a href="/hallazgos/">Qué es la revisión estructural y qué leyes tienen hallazgos &rarr;</a>
+			</p>
+		</div>
+	)}
+
 	<div class="law-section">
 	<!-- Technical details (always visible) -->
 	{/* With a ficha the generic sections go, folded, in a "Para profundizar"
 	    appendix (h2 > h3 in each summary > h4); their sub-headings drop two
 	    levels. Without one the page is unchanged. */}
 	<FichaFold
-		fold={!!ficha}
+		fold={true}
+		level={ficha ? 3 : 2}
 		title="Información general"
-		note="Tipo de ley, fechas, temas y leyes relacionadas"
+		note={infoNote}
 	>
-	<div class="technical-details" id="technical-details">
+	<div class:list={["technical-details", { "inside-fold": !ficha }]} id="technical-details">
 		<div class="card">
-			{!ficha && <h2 class="card-heading">Información general</h2>}
 			<div class="meta-grid">
 				<div><div class="meta-item-label">Tipo de ley</div><div class="meta-item-value">{RANK_LABELS[law.rango] ?? capitalize(law.rango.replace(/_/g, ' '))}</div></div>
 				<div><div class="meta-item-label">Vigencia</div><div class="meta-item-value">{STATUS_LABELS[law.estado] ?? capitalize(law.estado.replace(/_/g, ' '))}</div></div>
@@ -902,7 +1050,22 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 			</div>
 		)}
 
-		{refsPost.length > 0 && (
+		{refsPost.length > 0 && (refsPost.length > REFERENCING_VISIBLE ? (
+			<details class="more">
+				<summary>Mostrar las {refsPost.length.toLocaleString("es-ES")} leyes que la modifican</summary>
+				<div class="section">
+					{ficha ? <h4 class="section-heading">Leyes que la modifican</h4> : <h2 class="section-heading">Leyes que la modifican</h2>}
+					<ul class="ref-list">
+						{refsPost.map((ref) => (
+							<li>
+								{ref.texto.replace(/^[,\s]+/, '').replace(/[,\s]+$/, '')}
+								{ref.norma && (allIds.has(ref.norma) ? <> <a href={`/leyes/${ref.norma}/`}>{ref.norma}</a></> : <> <span class="ref-id">{ref.norma}</span></>)}
+							</li>
+						))}
+					</ul>
+				</div>
+			</details>
+		) : (
 			<div class="section">
 				{ficha ? <h4 class="section-heading">Leyes que la modifican</h4> : <h2 class="section-heading">Leyes que la modifican</h2>}
 				<ul class="ref-list">
@@ -914,7 +1077,7 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 					))}
 				</ul>
 			</div>
-		)}
+		))}
 	</div>
 
 	{related.length > 0 && (

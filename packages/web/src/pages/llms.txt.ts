@@ -64,6 +64,7 @@ Cómo llamarnos como agente:
 - [Rangos normativos](https://api.leyabierta.es/v1/ranks): Tipos de norma con conteos
 - [Materias](https://api.leyabierta.es/v1/materias): Categorías temáticas con conteos
 - [Changelog](https://api.leyabierta.es/v1/changelog): Últimas reformas con resúmenes IA
+- [Hallazgos](https://api.leyabierta.es/v1/findings): Comprobaciones estructurales (referencias rotas, numeración repetida)
 - [Health](https://api.leyabierta.es/health): Estado del servicio
 
 ## Contenido en Markdown
