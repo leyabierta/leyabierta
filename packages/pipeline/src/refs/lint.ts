@@ -441,14 +441,30 @@ const INSTRUMENT_HEADER_RE =
 /** "Disposición adicional única" / "Artículo único": designación singular. */
 const UNIQUE_DESIGNATION_RE = /(?:^|\s)[úu]nic[oa](?=[\s.,;:]|$)/i;
 
+/**
+ * Quita los espacios y las comillas que rodean un título de instrumento. Se
+ * recorre a mano: `[\s...]+$` sin anclar obliga al motor a probar cada
+ * posición y retroceder sobre rachas largas (lo señaló CodeQL).
+ */
+function stripTitleEdges(text: string): string {
+	const isEdge = (ch: string): boolean =>
+		ch === '"' ||
+		ch === "'" ||
+		ch === "“" ||
+		ch === "”" ||
+		ch === "«" ||
+		ch === "»" ||
+		/\s/.test(ch);
+	let start = 0;
+	let end = text.length;
+	while (start < end && isEdge(text[start]!)) start++;
+	while (end > start && isEdge(text[end - 1]!)) end--;
+	return text.slice(start, end);
+}
+
 function isInstrumentHeader(block: LintBlock): boolean {
 	// El BOE rodea algunos títulos de instrumento con comillas: "\"MIE APQ-4\"".
-	// Dos pasadas en vez de una alternancia: con `^[...]+|[...]+$` y /g, una
-	// racha larga de espacios puede retroceder dos veces sobre el mismo tramo.
-	const title = block.title
-		.replace(/^[\s"“”«»']+/, "")
-		.replace(/[\s"“”«»']+$/, "");
-	return INSTRUMENT_HEADER_RE.test(title);
+	return INSTRUMENT_HEADER_RE.test(stripTitleEdges(block.title));
 }
 
 /**

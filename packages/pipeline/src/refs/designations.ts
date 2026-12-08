@@ -386,7 +386,9 @@ export function isArticleFragment(title: string): boolean {
  * tienen bloque propio: sus números existen dentro del bloque agrupado y una
  * cita a ellos no está rota, aunque no se pueda apuntar al bloque exacto.
  */
-const ARTICLE_RANGE_HEAD_RE = /^(?:Art[íi]culos?|Arts?\.?)\s+(.+)$/i;
+// `\S` en el grupo: si empezara en `.+`, el `\s+` anterior y el punto podrían
+// repartirse la misma racha de espacios y retroceder sobre ella.
+const ARTICLE_RANGE_HEAD_RE = /^(?:Art[íi]culos?|Arts?\.?)\s+(\S.*)$/i;
 /** Palabras que separan los dos extremos de un rango ("100 a 105"). */
 const RANGE_SEPARATORS = new Set(["hasta", "al", "a", "y", "e"]);
 
@@ -416,7 +418,7 @@ export function parseArticleRange(
 	const clean = title
 		.replace(/\s+/g, " ")
 		.trim()
-		.replace(/[.;:]\s*$/, "");
+		.replace(/[.;:]$/, "");
 	const head = ARTICLE_RANGE_HEAD_RE.exec(clean);
 	if (!head) return null;
 	const parts = splitRange(head[1]!);
