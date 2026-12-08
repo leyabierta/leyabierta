@@ -6,6 +6,7 @@ export * from "./git/message.ts";
 export * from "./git/repo.ts";
 export * from "./models.ts";
 export * from "./pipeline.ts";
+export * from "./refs/index.ts";
 export * from "./transform/frontmatter.ts";
 export * from "./transform/markdown.ts";
 export * from "./transform/markdown-linter.ts";

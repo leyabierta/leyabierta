@@ -1,0 +1,217 @@
+---
+/**
+ * Una tarjeta de hallazgo estructural.
+ *
+ * Muestra la cita resaltada dentro de su contexto, la explicación del linter
+ * y, cuando se puede, el camino para comprobarla: el bloque donde está y la
+ * norma citada en Ley Abierta. No interpreta nada: el texto entre comillas es
+ * el que publica el BOE.
+ */
+import {
+	FINDING_KIND_META,
+	lawLinkFor,
+	parseFindingTarget,
+	splitContext,
+} from "../../lib/findings.ts";
+import { headingAnchor } from "../../lib/law-text.ts";
+import type { BuildFinding } from "../../lib/manifest.ts";
+
+interface Props {
+	finding: BuildFinding;
+	/** Id del ancla de la tarjeta (`hallazgo-3`). */
+	anchorId: string;
+	/** Base de la página de texto, o null si no se genera. */
+	textBase?: string | null;
+	/** Título corto de norma citada → id de la ley, cuando no es ambiguo. */
+	lawLinks?: ReadonlyMap<string, string>;
+	showBasis?: boolean;
+}
+
+const {
+	finding,
+	anchorId,
+	textBase = null,
+	lawLinks = new Map(),
+	showBasis = false,
+} = Astro.props;
+
+const meta = FINDING_KIND_META[finding.kind];
+const tone = meta?.tone ?? "neutral";
+const label = meta?.label ?? finding.kind;
+const { before, match, after } = splitContext(
+	finding.context,
+	finding.citation,
+);
+const target = parseFindingTarget(finding.target);
+const external = target.designation !== null;
+const linkedNormId = external
+	? lawLinkFor(lawLinks, target.shortTitle)
+	: null;
+const blockAnchor = finding.block_title
+	? headingAnchor(finding.block_title)
+	: null;
+const blockHref =
+	textBase && finding.block_title
+		? `${textBase}${blockAnchor ? `#${blockAnchor}` : ""}`
+		: null;
+const basisLabel =
+	finding.basis === "structural" ? "estructural" : "según metadatos";
+const basisTitle =
+	finding.basis === "structural"
+		? "Comprobación completa sobre el texto: el bloque existe o no existe."
+		: "Depende de los metadatos del corpus y puede estar incompleto.";
+---
+
+<article class={`finding finding-${tone}`} id={anchorId}>
+	<div class="finding-top">
+		<span class="finding-kind">{label}</span>
+		{showBasis && (
+			<span class="finding-basis" title={basisTitle}>
+				{basisLabel}
+			</span>
+		)}
+		<a
+			class="finding-permalink"
+			href={`#${anchorId}`}
+			aria-label={`Enlace permanente al hallazgo ${anchorId}`}
+			title="Enlace permanente a este hallazgo"
+		>
+			#
+		</a>
+	</div>
+
+	<p class="finding-message">{finding.message}</p>
+
+	{finding.context && (
+		<blockquote class="finding-context">
+			{before}
+			{match ? <mark>{match}</mark> : null}
+			{after}
+		</blockquote>
+	)}
+
+	<div class="finding-meta">
+		{finding.block_title &&
+			(blockHref ? (
+				<a class="finding-block" href={blockHref}>
+					{finding.block_title}
+					<span class="finding-arrow" aria-hidden="true">→</span>
+				</a>
+			) : (
+				<span class="finding-block">{finding.block_title}</span>
+			))}
+		{external &&
+			(linkedNormId ? (
+				<a class="finding-target" href={`/leyes/${linkedNormId}/`}>
+					Norma citada: {target.shortTitle}
+					<span class="finding-arrow" aria-hidden="true">→</span>
+				</a>
+			) : (
+				<span class="finding-target">
+					Norma citada: {target.shortTitle}
+				</span>
+			))}
+	</div>
+</article>
+
+<style>
+	.finding {
+		--finding-tone: var(--border);
+		--finding-bg: var(--surface);
+		padding: 1rem 1.125rem;
+		border: 1px solid var(--border-light);
+		border-left: 3px solid var(--finding-tone);
+		border-radius: 4px;
+		background: var(--finding-bg);
+	}
+	.finding-danger {
+		--finding-tone: var(--danger);
+		--finding-bg: color-mix(in srgb, var(--danger-bg) 42%, var(--surface));
+	}
+	.finding-warning {
+		--finding-tone: var(--warning);
+		--finding-bg: color-mix(in srgb, var(--warning-bg) 55%, var(--surface));
+	}
+	.finding-accent {
+		--finding-tone: var(--accent-light);
+		--finding-bg: var(--accent-faint);
+	}
+	.finding-top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin-bottom: 0.5rem;
+	}
+	.finding-kind {
+		font-family: var(--font-mono);
+		font-size: 0.6875rem;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--finding-tone);
+	}
+	.finding-basis {
+		font-size: 0.6875rem;
+		color: var(--text-muted);
+		border: 1px solid var(--border-light);
+		border-radius: 999px;
+		padding: 0 0.5rem;
+	}
+	.finding-permalink {
+		margin-left: auto;
+		font-family: var(--font-mono);
+		font-size: 0.8125rem;
+		color: var(--text-muted);
+		text-decoration: none;
+		opacity: 0;
+		transition: opacity 120ms ease;
+	}
+	.finding:hover .finding-permalink,
+	.finding-permalink:focus-visible {
+		opacity: 1;
+	}
+	.finding-message {
+		margin: 0;
+		font-size: 0.9375rem;
+		line-height: 1.55;
+		color: var(--text);
+	}
+	.finding-context {
+		margin: 0.625rem 0 0;
+		padding: 0.5rem 0 0.5rem 0.875rem;
+		border-left: 2px solid var(--border);
+		font-size: 0.875rem;
+		line-height: 1.6;
+		color: var(--text-secondary);
+	}
+	.finding-context mark {
+		background: var(--accent-bg);
+		color: inherit;
+		padding: 0.05em 0.15em;
+		border-radius: 2px;
+		border-bottom: 2px solid var(--accent-light);
+	}
+	.finding-meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.25rem 1.25rem;
+		margin-top: 0.625rem;
+		font-size: 0.8125rem;
+		color: var(--text-muted);
+	}
+	.finding-block,
+	.finding-target {
+		color: var(--text-secondary);
+		text-decoration: none;
+	}
+	a.finding-block:hover,
+	a.finding-target:hover {
+		color: var(--accent-light);
+		text-decoration: underline;
+	}
+	.finding-arrow {
+		margin-left: 0.15rem;
+	}
+</style>

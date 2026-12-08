@@ -11,6 +11,7 @@ import { cors } from "@elysiajs/cors";
 import { createSchema } from "@leyabierta/pipeline";
 import { Elysia } from "elysia";
 import { askRoutes } from "./routes/ask.ts";
+import { findingRoutes } from "./routes/findings.ts";
 import { lawRoutes, type SearchResponse } from "./routes/laws.ts";
 import { omnibusRoutes } from "./routes/omnibus.ts";
 import { reformRoutes } from "./routes/reforms.ts";
@@ -398,6 +399,11 @@ app.use(
 					description: "Omnibus law detection with per-topic breakdowns",
 				},
 				{
+					name: "Hallazgos",
+					description:
+						"Structural linter findings: dangling references, duplicate designations, derogated targets",
+				},
+				{
 					name: "Preguntas",
 					description:
 						"Ask questions about Spanish legislation in plain language",
@@ -429,6 +435,7 @@ app
 		),
 	)
 	.use(reformRoutes(dbService))
+	.use(findingRoutes(dbService))
 	.use(statusRoutes(statusService))
 	.use(omnibusRoutes(dbService))
 	.use(askRoutes(ragPipeline, { quota: askQuota, bypassKey: API_BYPASS_KEY }))

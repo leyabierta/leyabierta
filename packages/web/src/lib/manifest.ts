@@ -25,6 +25,31 @@ export interface BuildManifest {
 	 * an API older than this field simply have no reform headlines.
 	 */
 	reforms?: Record<string, ReformSummary[]>;
+	/**
+	 * Structural-linter findings per norm. Optional: manifests from an API
+	 * older than this field simply have no findings section.
+	 */
+	findings?: Record<string, BuildFinding[]>;
+}
+
+/**
+ * One structural-linter finding. Mirrors `RefFindingRow` in the API: the
+ * linter writes these rows with `bun run refs --db`.
+ */
+export interface BuildFinding {
+	block_id: string;
+	family: string;
+	kind: string;
+	basis: string;
+	citation: string;
+	target: string;
+	message: string;
+	context: string;
+	char_offset: number;
+	/** Title of the block the finding points at, when it still exists. */
+	block_title?: string | null;
+	block_type?: string | null;
+	position?: number | null;
 }
 
 export interface ReformSummary {

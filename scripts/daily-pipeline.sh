@@ -677,6 +677,30 @@ log "  ✓ Ingest-analisis done"
 log "→ Step 3b: Embed new corpus chunks (qwen3-embedding-8b via OpenRouter)"
 run_ai_step "Embed corpus" bun run packages/api/src/scripts/embed-corpus.ts
 
+# ── Step 3c: Ref structural lint ────────────────────────────────────────────
+# Rewrites ref_findings for every vigente norm so /hallazgos and each law's
+# "Revisión estructural" reflect today's text. Deterministic and local: no
+# network, no model, ~15-25 s on the full corpus (12k norms).
+#
+# The CLI deletes and reinserts per scanned norm inside one transaction, so a
+# failed run leaves yesterday's findings intact rather than a half-written
+# table. Non-fatal for the same reason as the AI steps: stale findings are
+# cheaper than a day without ingest, and the next run self-heals.
+#
+# `--db` is required (the CLI does not touch SQLite by default). In the
+# container /app/data is a symlink to /data, so the default ./data path is
+# the same file the API serves (DB_PATH=/data/leyabierta.db).
+log "→ Step 3c: Ref structural lint"
+refs_status=0  # `|| status=$?`, not `set +e`: see the ERR trap
+docker exec "$CONTAINER" bun run refs --status vigente --db >> "$LOG" 2>&1 \
+  || refs_status=$?
+if [ "$refs_status" -ne 0 ]; then
+  log "  ⚠ refs lint failed (exit $refs_status) — /hallazgos keeps the previous findings"
+  send_alert "leyabierta refs lint failed" "exit=$refs_status — ref_findings not updated; check $LOG"
+else
+  log "  ✓ Ref lint done"
+fi
+
 # ── Step 4: AI — reform summaries ───────────────────────────────────────────
 # Gap-filling: covers every reform of the last 26 weeks still lacking a
 # summary, newest first, capped per run (REFORM_SUMMARIES_LIMIT, default 200).

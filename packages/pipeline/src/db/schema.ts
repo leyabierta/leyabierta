@@ -229,6 +229,30 @@ const SCHEMA_SQL = /* sql */ `
     hash      TEXT NOT NULL
   );
 
+  -- Reference findings from the structural linter (packages/pipeline/src/refs).
+  -- This table is a derived cache: everything in it can be rebuilt from
+  -- data/json with "bun run refs". The UNIQUE key lets a re-run replace the
+  -- findings of one norm without touching the rest.
+  CREATE TABLE IF NOT EXISTS ref_findings (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    norm_id     TEXT NOT NULL,
+    block_id    TEXT NOT NULL,
+    family      TEXT NOT NULL,  -- reference | numbering | currency | coverage
+    kind        TEXT NOT NULL,  -- dangling | duplicate | target-derogated | not-in-corpus
+    basis       TEXT NOT NULL,  -- structural | mechanical
+    citation    TEXT NOT NULL,
+    target      TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    context     TEXT NOT NULL DEFAULT '',
+    char_offset INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (norm_id, block_id, kind, target)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_ref_findings_norm ON ref_findings(norm_id);
+  CREATE INDEX IF NOT EXISTS idx_ref_findings_kind ON ref_findings(kind);
+  CREATE INDEX IF NOT EXISTS idx_ref_findings_family ON ref_findings(family);
+
   -- FTS5 virtual table for full-text search (title + content + citizen data)
   CREATE VIRTUAL TABLE IF NOT EXISTS norms_fts USING fts5(
     norm_id UNINDEXED,

@@ -33,6 +33,16 @@ function slugify(text: string): string {
 		.slice(0, 60);
 }
 
+/**
+ * Id que tendr\u00e1 un encabezado en la p\u00e1gina de texto: el de art\u00edculo cuando lo
+ * es, y el slug del t\u00edtulo en otro caso. Es la misma regla que usa el
+ * renderizador, para que enlazar un bloque desde un hallazgo no invente un
+ * ancla distinta.
+ */
+export function headingAnchor(text: string): string | null {
+	return articleAnchor(text) ?? slugify(text) ?? null;
+}
+
 interface RenderEnv {
 	usedIds: Map<string, number>;
 }
@@ -57,7 +67,7 @@ md.renderer.rules.heading_open = (
 	if (origLevel >= 2) {
 		const text = tokens[idx + 1]?.content;
 		if (text) {
-			const base = articleAnchor(text) ?? slugify(text);
+			const base = headingAnchor(text);
 			if (base) {
 				const seen = env.usedIds.get(base) ?? 0;
 				env.usedIds.set(base, seen + 1);
