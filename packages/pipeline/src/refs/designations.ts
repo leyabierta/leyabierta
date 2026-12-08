@@ -386,8 +386,24 @@ export function isArticleFragment(title: string): boolean {
  * tienen bloque propio: sus números existen dentro del bloque agrupado y una
  * cita a ellos no está rota, aunque no se pueda apuntar al bloque exacto.
  */
-const ARTICLE_RANGE_RE =
-	/^\s*(?:Art[íi]culos?|Arts?\.?)\s+(.+?)(?:\s+(?:hasta|al|a|y|e)\s+|\s*[-–]\s*)(.+?)\s*[.;:]?\s*$/i;
+const ARTICLE_RANGE_HEAD_RE = /^(?:Art[íi]culos?|Arts?\.?)\s+(.+)$/i;
+/** Palabras que separan los dos extremos de un rango ("100 a 105"). */
+const RANGE_SEPARATORS = new Set(["hasta", "al", "a", "y", "e"]);
+
+/** Parte "100 a 105" (o "151-157") en sus dos extremos, o null. */
+function splitRange(text: string): readonly [string, string] | null {
+	const dash = text.search(/[-–]/);
+	if (dash > 0 && dash < text.length - 1) {
+		return [text.slice(0, dash).trim(), text.slice(dash + 1).trim()];
+	}
+	const words = text.split(" ");
+	for (let i = 1; i < words.length - 1; i++) {
+		if (RANGE_SEPARATORS.has(words[i]!.toLowerCase())) {
+			return [words.slice(0, i).join(" "), words.slice(i + 1).join(" ")];
+		}
+	}
+	return null;
+}
 
 export function parseArticleRange(
 	title: string,
@@ -395,10 +411,18 @@ export function parseArticleRange(
 	// "Artículo treinta y uno" es un artículo, no el rango 1–30: si el título
 	// tiene designación propia, no se interpreta como grupo.
 	if (parseBlockDesignation(title)) return null;
-	const match = ARTICLE_RANGE_RE.exec(title);
-	if (!match) return null;
-	const from = parseOrdinal(match[1]!.replace(/\./g, "").trim());
-	const to = parseOrdinal(match[2]!.replace(/\./g, "").trim());
+	// Se colapsa el espaciado antes de partir el título: el original llega del
+	// HTML del BOE y puede traer secuencias largas de espacios.
+	const clean = title
+		.replace(/\s+/g, " ")
+		.trim()
+		.replace(/[.;:]\s*$/, "");
+	const head = ARTICLE_RANGE_HEAD_RE.exec(clean);
+	if (!head) return null;
+	const parts = splitRange(head[1]!);
+	if (!parts) return null;
+	const from = parseOrdinal(parts[0].replace(/\./g, "").trim());
+	const to = parseOrdinal(parts[1].replace(/\./g, "").trim());
 	if (from === null || to === null) return null;
 	const low = Math.min(from, to);
 	const high = Math.max(from, to);

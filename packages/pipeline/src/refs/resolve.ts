@@ -42,8 +42,11 @@ export interface NormIndex {
 	readonly byNumberYear: ReadonlyMap<string, readonly NormRecord[]>;
 }
 
+// El rango acaba en letra, así que el `\s+` que sigue no compite con él: un
+// `[...,\s-]+?` delante de `\s+` puede retroceder sobre rachas de espacios
+// (lo señaló CodeQL).
 const SHORT_TITLE_NUMBER_RE =
-	/^([a-záéíóúñ\s-]+?)\s+(\d{1,4})\s*\/\s*(\d{4})\b/i;
+	/^([a-záéíóúñ]+(?:[ -][a-záéíóúñ]+)*)\s+(\d{1,4})\s*\/\s*(\d{4})\b/i;
 const SHORT_TITLE_ORDEN_RE =
 	/^orden\s+([a-z]{2,6})\s*\/\s*(\d{1,6})\s*\/\s*(\d{4})\b/i;
 

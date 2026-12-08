@@ -443,7 +443,11 @@ const UNIQUE_DESIGNATION_RE = /(?:^|\s)[úu]nic[oa](?=[\s.,;:]|$)/i;
 
 function isInstrumentHeader(block: LintBlock): boolean {
 	// El BOE rodea algunos títulos de instrumento con comillas: "\"MIE APQ-4\"".
-	const title = block.title.replace(/^[\s"“”«»']+|[\s"“”«»']+$/g, "");
+	// Dos pasadas en vez de una alternancia: con `^[...]+|[...]+$` y /g, una
+	// racha larga de espacios puede retroceder dos veces sobre el mismo tramo.
+	const title = block.title
+		.replace(/^[\s"“”«»']+/, "")
+		.replace(/[\s"“”«»']+$/, "");
 	return INSTRUMENT_HEADER_RE.test(title);
 }
 
