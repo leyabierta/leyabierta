@@ -390,11 +390,13 @@ export function lawRoutes(
 						pairs: dbService.getArticleSummariesFor(params.id),
 					});
 					set.headers["content-type"] = "text/html; charset=utf-8";
-					set.headers["cache-control"] = "public, max-age=300";
-					// The region is not a page (no <html>, no <head>), so it must never be
-					// indexed on its own if someone calls this endpoint directly instead of
-					// through the Worker (which wraps it and also sends its own header).
-					set.headers["x-robots-tag"] = "noindex";
+					// No `cache-control` here: the API's global policy
+					// (`services/cache-control.ts`) already caches successful responses for
+					// an hour at the edge, and setting another value on top produced a single
+					// header with both policies concatenated. The Worker sets its own anyway.
+					// `x-robots-tag: noindex` comes from the edge rule on the whole API
+					// subdomain (visible on `/health` too); the region is not a page and must
+					// never be indexed if someone calls this route directly.
 					// The region is wrapped by the web Worker, which writes the <head>.
 					// HTTP headers are ASCII, and these values are Spanish titles with
 					// accents (and any quotes the law title carries), so they travel
