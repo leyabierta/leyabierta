@@ -12,10 +12,12 @@
  * module into its own graph, so it builds its own copy — takes them out of the
  * per-path payload entirely.
  *
- * Cost of that trade: `getCollection("laws")` now runs once in the main process
- * (in `getStaticPaths`) plus once per prerender worker — 5 reads with
- * `workers: 4` instead of 1. Cheap against 12.4k serialized prop copies, but
- * worth remembering if worker startup ever shows up in `--timings`.
+ * Cost of that trade: `getCollection("laws")` runs once in the main process (in
+ * `getStaticPaths`) plus once per prerender worker — 5 reads with
+ * `parallelPrerender` on, instead of 1. As of 2026-12-11 that flag is OFF: it
+ * showed no gain on CI, see astro.config.mjs for the measurements. The refactor
+ * stands on its own — it also stops 12.4k paths from each carrying the corpus
+ * indexes.
  */
 import { getCollection } from "astro:content";
 import { buildLawLinkIndex } from "./findings";
