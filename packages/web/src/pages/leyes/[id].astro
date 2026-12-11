@@ -981,6 +981,7 @@ const webPageModified = laterDate(pageModified, ficha?.revisado);
 		<div id="hallazgos">
 			<FindingsSection
 				findings={findings}
+				normId={id!}
 				level={ficha ? "h4" : "h2"}
 				showBasis
 				textBase={BUILD_TEXT_PAGES ? lawTextPath(id!) : null}

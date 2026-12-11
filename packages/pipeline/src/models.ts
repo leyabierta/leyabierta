@@ -57,6 +57,22 @@ export interface Block {
 	readonly type: string;
 	readonly title: string;
 	readonly versions: readonly Version[];
+	/**
+	 * ISO date the BOE stopped showing this block in the consolidated text
+	 * (`fecha_caducidad` on `<bloque>`), when it says so. A caducado block is
+	 * not current: it only exists so the text it held is not lost. Never
+	 * render it at or after this date, and never treat it as a live article.
+	 */
+	readonly expiresAt?: string;
+}
+
+/**
+ * ¿Sigue vigente el bloque en `date`? Un bloque sin `expiresAt` nunca caduca.
+ * La comparación es inclusiva: en la fecha de caducidad el BOE ya no lo
+ * muestra, y nuestra instantánea de esa fecha tampoco debe mostrarlo.
+ */
+export function isBlockLiveAt(block: Block, date: string): boolean {
+	return block.expiresAt === undefined || date < block.expiresAt;
 }
 
 export interface NormMetadata {

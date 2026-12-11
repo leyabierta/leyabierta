@@ -14,19 +14,19 @@ import { FINDING_KIND_META } from "../../lib/findings.ts";
 const KIND_LABELS: Record<string, string> = {
 	dangling: "Referencias rotas",
 	duplicate: "Numeraciones repetidas",
-	"target-derogated": "Normas derogadas citadas",
-	"not-in-corpus": "Normas fuera del corpus",
+	"target-derogated": "Leyes derogadas citadas",
+	"not-in-corpus": "Leyes no analizadas",
 };
 
 const KIND_DESCRIPTIONS: Record<string, string> = {
 	dangling:
-		"El texto remite a un artículo o disposición que no existe en la norma citada. La comprobación es completa.",
+		"El texto cita un artículo o una disposición que no existe en la ley citada. La comprobación es completa: el artículo existe o no existe.",
 	duplicate:
-		"Dos bloques del mismo instrumento llevan la misma designación. La comprobación es completa.",
+		"Dos partes del texto llevan el mismo número de artículo. La comprobación es completa: el número se repite o no se repite.",
 	"target-derogated":
-		"La norma citada figura como derogada en el corpus. Depende de los metadatos y puede estar incompleta.",
+		"La ley citada figura como derogada en nuestro archivo. Depende de los metadatos y puede estar incompleta.",
 	"not-in-corpus":
-		"La norma citada no está entre las analizadas, así que no se puede comprobar su contenido.",
+		"La ley citada no está entre las analizadas, así que no se puede comprobar qué dice.",
 };
 
 const manifest = loadManifest();
@@ -208,8 +208,10 @@ const kinds = [...byKind.entries()].sort((a, b) => b[1] - a[1]);
 								<span class="example-basis">estructural</span>
 							</div>
 							<p class="example-message">
-								La referencia a «artículo 384» no encuentra ese bloque en
-								«Ley 30/1992».
+								«artículo 384» no aparece en «Ley 30/1992».
+							</p>
+							<p class="example-meaning">
+								{FINDING_KIND_META.dangling?.description}
 							</p>
 							<blockquote class="example-context">
 								…podrán presentarse en la Dependencia del Área de Agricultura y
@@ -422,6 +424,12 @@ const kinds = [...byKind.entries()].sort((a, b) => b[1] - a[1]);
 		margin: 0;
 		font-size: 0.9375rem;
 		line-height: 1.55;
+	}
+	.example-meaning {
+		margin: 0.375rem 0 0;
+		font-size: 0.8125rem;
+		line-height: 1.6;
+		color: var(--text-secondary);
 	}
 	.example-context {
 		margin: 0.625rem 0 0;

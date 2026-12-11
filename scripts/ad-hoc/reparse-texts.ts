@@ -9,6 +9,18 @@
  * 475 characters out of 8,750). The pipeline never re-renders them by itself:
  * the commit phase skips every reform whose Source-Id already has a commit.
  *
+ * Second reason (2026-12): the parser used to ignore `fecha_caducidad` on
+ * `<bloque>`. Every law whose latest reform renumbered the articulado — the BOE
+ * keeps the superseded block in the XML so no text is lost — carried a second
+ * copy of articles 18–35 as if in force (BOE-A-2003-1813: 84 blocks, 20 of them
+ * caducados), and the structural linter reported the phantom as "numeración
+ * repetida": 66 laws, 154 findings, all unfixable from the reader's side. The
+ * parser now keeps those blocks flagged (`expiresAt`), the renderer drops them
+ * from the current text, and the linter and `ingest` ignore them; re-running
+ * this script with `--all` re-fetches every law so the already-written files
+ * and the JSON cache lose the ghost text. Same follow-up steps as any reparse:
+ * `ingest`, `refs --db`, embeddings, article summaries.
+ *
  * For each ID (from --ids FILE, or every file in the repo with --all):
  *   1. `fetchNorm` from the BOE — exactly what `pipeline bootstrap` renders.
  *      With --apply it writes into the real JSON cache (--json), so `ingest`

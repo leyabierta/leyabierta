@@ -8,6 +8,7 @@
 
 import { XMLParser } from "fast-xml-parser";
 import type { Block, Paragraph, Reform, Version } from "../models.ts";
+import { isBlockLiveAt } from "../models.ts";
 import { parseBoeDate } from "../utils/date.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: XML tree nodes have dynamic shape
@@ -46,7 +47,22 @@ export function parseTextXml(data: Uint8Array): Block[] {
 		const children: XmlNode[] = node.bloque ?? [];
 		const versions = parseVersionNodes(children);
 
-		blocks.push({ id, type: tipo, title: titulo, versions });
+		// `fecha_caducidad`: the block left the consolidated text that day
+		// (typically an article the latest reform renumbered or merged). The
+		// BOE keeps it in the XML so no text is lost, but it is not in force:
+		// importing it as a live block duplicates articles 18–35 of a
+		// renumbered law and makes the linter report the phantom as a
+		// repeated designation. It stays in the model, flagged, so history
+		// can still be rendered before that date.
+		const expiresAt = parseBoeDate((attrs.fecha_caducidad as string) ?? "");
+
+		blocks.push({
+			id,
+			type: tipo,
+			title: titulo,
+			versions,
+			...(expiresAt ? { expiresAt } : {}),
+		});
 	}
 
 	return blocks;
@@ -411,12 +427,18 @@ export function extractReforms(blocks: readonly Block[]): Reform[] {
 				date: version.publishedAt,
 				normId: version.normId,
 				affectedBlockIds: blocks
-					.filter((b) =>
-						b.versions.some(
-							(v) =>
-								v.publishedAt === version.publishedAt &&
-								v.normId === version.normId,
-						),
+					.filter(
+						(b) =>
+							// Un bloque caducado ya no está en el texto: su id no
+							// pertenece a la lista de bloques que la reforma toca
+							// (el ingest lo descarta igual, pero así el JSON dice lo
+							// mismo que la base y que el render).
+							!b.expiresAt &&
+							b.versions.some(
+								(v) =>
+									v.publishedAt === version.publishedAt &&
+									v.normId === version.normId,
+							),
 					)
 					.map((b) => b.id),
 			});
@@ -428,11 +450,15 @@ export function extractReforms(blocks: readonly Block[]): Reform[] {
 
 /**
  * Get the version of a block that was in effect at a given date.
+ * A caducado block has no version at or after its `expiresAt`: the article
+ * was renumbered or merged, so it is not part of the text from then on.
  */
 export function getBlockAtDate(
 	block: Block,
 	targetDate: string,
 ): Version | undefined {
+	if (!isBlockLiveAt(block, targetDate)) return undefined;
+
 	const applicable = block.versions
 		.filter((v) => v.publishedAt <= targetDate)
 		.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));

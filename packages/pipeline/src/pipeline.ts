@@ -493,6 +493,10 @@ function normToJson(norm: Norm): object {
 			blockType: block.type,
 			title: block.title,
 			position: i,
+			// Caducado block: kept for history, never current. `null` instead of
+			// omitted so the field is explicit in the cache and old/new files
+			// compare cleanly.
+			expiresAt: block.expiresAt ?? null,
 			versions: block.versions.map((v) => ({
 				date: v.publishedAt,
 				sourceId: v.normId,

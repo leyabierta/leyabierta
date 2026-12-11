@@ -98,6 +98,12 @@ export function jsonToNorm(raw: Record<string, unknown>): Norm {
 		id: a.blockId as string,
 		type: a.blockType as string,
 		title: a.title as string,
+		// `expiresAt` is written by the pipeline for blocks the BOE marks as
+		// caducados (`fecha_caducidad`). A rebuild must reproduce history with
+		// them and drop them from every snapshot at/after that date.
+		...(typeof a.expiresAt === "string" && a.expiresAt
+			? { expiresAt: a.expiresAt }
+			: {}),
 		versions: (a.versions as CachedVersion[]).map(
 			(v): Version => ({
 				normId: v.sourceId,

@@ -31,6 +31,13 @@ interface CachedNorm {
 		blockType: string;
 		title: string;
 		position: number;
+		/**
+		 * Fecha ISO de caducidad (BOE `fecha_caducidad`), o `null`/ausente.
+		 * Un bloque caducado conserva su texto para la historia, pero no
+		 * pertenece a las tablas de texto vigente (`blocks`, `versions`,
+		 * `reform_blocks`): ahí duplicaría el artículo que lo reemplazó.
+		 */
+		expiresAt?: string | null;
 		versions: Array<{
 			date: string;
 			sourceId: string;
@@ -112,6 +119,7 @@ export function normalizeArticle(
 	const blockType = (article.blockType ?? article.block_type ?? "") as string;
 	const title = (article.title ?? "") as string;
 	const position = (article.position ?? index) as number;
+	const expiresAt = (article.expiresAt ?? null) as string | null;
 	const versions = (article.versions ??
 		[]) as CachedNorm["articles"][number]["versions"];
 
@@ -121,7 +129,15 @@ export function normalizeArticle(
 		currentText = versions.at(-1)?.text ?? "";
 	}
 
-	return { blockId, blockType, title, position, versions, currentText };
+	return {
+		blockId,
+		blockType,
+		title,
+		position,
+		expiresAt,
+		versions,
+		currentText,
+	};
 }
 
 /**
@@ -307,9 +323,43 @@ export async function ingestJsonDir(
 		VALUES ($normId, $reformDate, $reformSourceId, $blockId)
 	`);
 
+	// Stale rows: a re-ingest cannot remove what a previous run wrote
+	// (INSERT OR REPLACE only touches the ids it is given), and `blocks` is
+	// referenced by `citizen_article_summaries` and `reform_blocks`. Deleting
+	// the block without its dependents raises FOREIGN KEY and aborts the whole
+	// norm — exactly the laws this fixes, which are the ones that had an AI
+	// summary written for the ghost article.
+	const deleteArticleSummary = db.prepare(/* sql */ `
+		DELETE FROM citizen_article_summaries
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+	const deleteArticleTags = db.prepare(/* sql */ `
+		DELETE FROM citizen_tags
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+	const deleteReformBlock = db.prepare(/* sql */ `
+		DELETE FROM reform_blocks
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+	const deleteVersion = db.prepare(/* sql */ `
+		DELETE FROM versions
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+	const deleteBlock = db.prepare(/* sql */ `
+		DELETE FROM blocks
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+	const selectBlockIds = db.prepare<{ block_id: string }, [string]>(
+		/* sql */ `SELECT block_id FROM blocks WHERE norm_id = ?`,
+	);
+
 	// Process in batches — data insertion only, FTS rebuilt at end
 	const totalBatches = Math.ceil(totalFiles / batchSize);
 	const ingestedIds: string[] = [];
+	// Files whose norm made it through the transaction. A file that failed is
+	// NOT marked as ingested: its checksum must not be stored, or the next run
+	// would see it as "unchanged" and skip the retry forever.
+	const ingestedFiles = new Set<string>();
 
 	for (let batchIndex = 0; batchIndex < totalBatches; batchIndex++) {
 		const batchStart = performance.now();
@@ -381,7 +431,19 @@ export async function ingestJsonDir(
 					result.normsInserted++;
 					ingestedIds.push(metadata.id);
 
+					const expiredIds = new Set(
+						articles
+							.filter((article) => article.expiresAt)
+							.map((article) => article.blockId),
+					);
+
 					for (const article of articles) {
+						// Caducado: el BOE lo conserva para no perder el texto anterior,
+						// pero no está vigente (p. ej. el artículo que una reforma
+						// renumeró). No se inserta; la reconciliación de abajo borra
+						// las filas que dejó una ingesta anterior.
+						if (article.expiresAt) continue;
+
 						insertBlock.run({
 							$normId: metadata.id,
 							$blockId: article.blockId,
@@ -431,6 +493,9 @@ export async function ingestJsonDir(
 						result.reformsInserted++;
 
 						for (const blockId of reform.affectedBlocks) {
+							// Un bloque caducado ya no existe en `blocks`: enlazarlo
+							// dejaría una fila huérfana en reform_blocks.
+							if (expiredIds.has(blockId)) continue;
 							insertReformBlock.run({
 								$normId: metadata.id,
 								$reformDate: reform.date,
@@ -439,6 +504,35 @@ export async function ingestJsonDir(
 							});
 						}
 					}
+
+					// Reconciliación: cualquier fila de `blocks` de esta norma que el
+					// JSON ya no lista es texto que el BOE retiró. Se borra con sus
+					// dependientes (resumen ciudadano, etiquetas de artículo,
+					// versiones y enlaces de reforma), en el orden que exigen las
+					// claves foráneas. Cubre también un bloque que desaparece por
+					// cualquier otra razón, no solo la caducidad.
+					//
+					// No toca `embeddings`: esa tabla no tiene clave foránea a
+					// `blocks`, así que los vectores de un bloque retirado sobreviven
+					// a esta limpieza y la pata vectorial del RAG puede seguir
+					// devolviéndolos hasta que el operador corra
+					// `sync-embeddings.ts --remove-only`.
+					const liveIds = new Set(
+						articles
+							.filter((article) => !article.expiresAt)
+							.map((article) => article.blockId),
+					);
+					for (const { block_id: blockId } of selectBlockIds.all(metadata.id)) {
+						if (liveIds.has(blockId)) continue;
+						const params = { $normId: metadata.id, $blockId: blockId };
+						deleteArticleSummary.run(params);
+						deleteArticleTags.run(params);
+						deleteReformBlock.run(params);
+						deleteVersion.run(params);
+						deleteBlock.run(params);
+					}
+
+					ingestedFiles.add(file);
 				} catch (e) {
 					result.errors.push(`Failed to ingest ${file}: ${e}`);
 				}
@@ -545,7 +639,7 @@ export async function ingestJsonDir(
 		VALUES ($filePath, $hash)
 	`);
 	const saveChecksums = db.transaction(() => {
-		for (const file of files) {
+		for (const file of ingestedFiles) {
 			const hash = fileHashes.get(file);
 			if (hash) {
 				upsertChecksum.run({ $filePath: file, $hash: hash });
@@ -553,7 +647,9 @@ export async function ingestJsonDir(
 		}
 	});
 	saveChecksums();
-	console.log(`  Saved ${files.length} checksums for next incremental run.`);
+	console.log(
+		`  Saved ${ingestedFiles.size} checksums for next incremental run.`,
+	);
 
 	// Restore safe sync mode for normal API operation
 	db.exec("PRAGMA synchronous = NORMAL");

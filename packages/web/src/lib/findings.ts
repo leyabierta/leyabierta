@@ -26,28 +26,28 @@ export const FINDING_KIND_META: Record<string, FindingKindMeta> = {
 	dangling: {
 		label: "Referencia rota",
 		description:
-			"La cita apunta a un artículo o disposición que no existe en la norma citada.",
+			"El texto cita un artículo o una disposición que no existe en la ley citada. Conviene comprobar la cita en el BOE: puede haber quedado desfasada.",
 		tone: "danger",
 		structural: true,
 	},
 	duplicate: {
 		label: "Numeración repetida",
 		description:
-			"Dos bloques del mismo instrumento llevan la misma designación.",
+			"El BOE numera dos partes del texto con el mismo número de artículo. Conviene comprobar cuál de las dos está vigente.",
 		tone: "warning",
 		structural: true,
 	},
 	"target-derogated": {
-		label: "Norma derogada citada",
+		label: "Ley derogada citada",
 		description:
-			"La norma a la que remite el texto figura como derogada en el corpus.",
+			"La ley que se cita aquí figura como derogada en nuestro archivo: la remisión puede apuntar a una norma que ya no está en vigor.",
 		tone: "accent",
 		structural: false,
 	},
 	"not-in-corpus": {
-		label: "Norma fuera del corpus",
+		label: "Ley no analizada",
 		description:
-			"La norma citada no está entre las analizadas: no se puede comprobar su contenido.",
+			"La ley citada no está entre las que analizamos, así que no podemos comprobar qué dice. La cita puede ser correcta: solo no la hemos verificado.",
 		// Rojo: una cita que no se puede verificar es una pista que el lector
 		// debe ver, no un detalle neutro.
 		tone: "danger",

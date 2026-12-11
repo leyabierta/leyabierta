@@ -199,3 +199,47 @@ describe("amending blockquote (sangrado)", () => {
 		expect(md.match(/^##### /gm)).toHaveLength(1);
 	});
 });
+
+describe("caducado blocks (fecha_caducidad)", () => {
+	// Regression test for the duplicate-numbering findings the site showed on
+	// BOE-A-2003-1813: the BOE keeps the pre-renumbering articulado in the XML
+	// with `fecha_caducidad`, and the parser used to import it as current.
+	const xml = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<response>
+  <data>
+    <texto>
+      <bloque id="a1-13" tipo="precepto" titulo="Artículo 18">
+        <version fecha_publicacion="20201123" id_norma="BOE-A-2020-15882" fecha_vigencia="20201124">
+          <p class="articulo">Artículo 18. De la elaboración.</p>
+        </version>
+      </bloque>
+      <bloque id="a1-10" tipo="precepto" fecha_caducidad="20201123" titulo="Artículo 18">
+        <version fecha_publicacion="20021228" id_norma="BOE-A-2003-1813" fecha_vigencia="20021229">
+          <p class="articulo">Artículo 18. Del ejercicio de las profesiones colegiadas.</p>
+        </version>
+      </bloque>
+    </texto>
+  </data>
+</response>`);
+	const blocks = parseTextXml(xml);
+	const current = blocks.find((b) => b.id === "a1-13")!;
+	const caducado = blocks.find((b) => b.id === "a1-10")!;
+
+	test("reads fecha_caducidad as expiresAt", () => {
+		expect(caducado.expiresAt).toBe("2020-11-23");
+	});
+
+	test("leaves blocks without fecha_caducidad without expiresAt", () => {
+		expect(current.expiresAt).toBeUndefined();
+	});
+
+	test("the caducado block still renders before its expiry date", () => {
+		const version = getBlockAtDate(caducado, "2020-11-22");
+		expect(version?.publishedAt).toBe("2002-12-28");
+	});
+
+	test("the caducado block is gone at and after its expiry date", () => {
+		expect(getBlockAtDate(caducado, "2020-11-23")).toBeUndefined();
+		expect(getBlockAtDate(caducado, "2026-01-01")).toBeUndefined();
+	});
+});

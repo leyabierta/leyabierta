@@ -294,6 +294,104 @@ describe("ingestJsonDir", () => {
 		// FTS5 accumulates entries -- this is a known limitation of the current ingest code.
 	});
 
+	test("drops caducado blocks from the current-text tables", async () => {
+		// Regression test for BOE-A-2003-1813: the BOE's XML keeps the
+		// pre-renumbering articulado with `fecha_caducidad`. It must not become
+		// a second "artículo 18": no block row, no version, no reform link —
+		// and any row a previous ingest wrote must be deleted, because
+		// INSERT OR REPLACE never removes ids it is not given.
+		const live = {
+			blockId: "art-1",
+			blockType: "articulo",
+			title: "Articulo 1",
+			position: 0,
+			versions: [
+				{
+					date: "2024-01-15",
+					sourceId: "BOE-A-2024-1234",
+					text: "Texto vigente.",
+				},
+			],
+			currentText: "Texto vigente.",
+		};
+		const renumbered = {
+			blockId: "art-2",
+			blockType: "articulo",
+			title: "Articulo 2",
+			position: 1,
+			versions: [
+				{
+					date: "2024-01-15",
+					sourceId: "BOE-A-2024-1234",
+					text: "Texto anterior, renumerado.",
+				},
+			],
+			currentText: "Texto anterior, renumerado.",
+		};
+		const reforms = [
+			{
+				date: "2024-06-01",
+				sourceId: "BOE-A-2024-9999",
+				affectedBlocks: ["art-1", "art-2"],
+			},
+		];
+		const file = join(tempDir, "BOE-A-2024-1234.json");
+
+		// 1. Ingest as the parser produced it before the fix: both current.
+		await writeFile(
+			file,
+			JSON.stringify(makeNormJson({ articles: [live, renumbered], reforms })),
+		);
+		await ingestJsonDir(db, tempDir);
+		expect(db.query("SELECT * FROM blocks").all()).toHaveLength(2);
+
+		// The ghost article had an AI summary written before we knew it was
+		// caducado (the cron treated it as a live article). `blocks` is
+		// referenced by `citizen_article_summaries`: deleting the block without
+		// its summary raises FOREIGN KEY and aborts the whole norm, which is
+		// the case this test must catch. Foreign keys are off by default in
+		// SQLite; the real database turns them on in `openDatabase`.
+		db.exec("PRAGMA foreign_keys = ON");
+		db.query(
+			`INSERT INTO citizen_article_summaries (norm_id, block_id, summary)
+			 VALUES ('BOE-A-2024-1234', 'art-2', 'Resumen del artículo fantasma.')`,
+		).run();
+
+		// 2. Re-ingest the corrected JSON (the caducado block is flagged).
+		await writeFile(
+			file,
+			JSON.stringify(
+				makeNormJson({
+					articles: [live, { ...renumbered, expiresAt: "2024-06-01" }],
+					reforms,
+				}),
+			),
+		);
+		await ingestJsonDir(db, tempDir);
+
+		const blocks = db
+			.query<{ block_id: string }, []>("SELECT block_id FROM blocks")
+			.all();
+		expect(blocks.map((b) => b.block_id)).toEqual(["art-1"]);
+
+		const versions = db
+			.query<{ block_id: string }, []>("SELECT block_id FROM versions")
+			.all();
+		expect(versions.map((v) => v.block_id)).toEqual(["art-1"]);
+
+		const linked = db
+			.query<{ block_id: string }, []>("SELECT block_id FROM reform_blocks")
+			.all();
+		expect(linked.map((r) => r.block_id)).toEqual(["art-1"]);
+
+		const summaries = db
+			.query<{ block_id: string }, []>(
+				"SELECT block_id FROM citizen_article_summaries",
+			)
+			.all();
+		expect(summaries.map((s) => s.block_id)).toEqual([]);
+	});
+
 	test("handles empty articles array", async () => {
 		const norm = makeNormJson({ articles: [] });
 		await writeFile(

@@ -14,13 +14,20 @@ import {
 	splitContext,
 } from "../../lib/findings.ts";
 import { headingAnchor } from "../../lib/law-text.ts";
+import { boeUrl } from "../../lib/law-labels.ts";
 import type { BuildFinding } from "../../lib/manifest.ts";
 
 interface Props {
 	finding: BuildFinding;
+	/** Id de la ley, para el enlace de respaldo al BOE (ver `textBase`). */
+	normId?: string | null;
 	/** Id del ancla de la tarjeta (`hallazgo-3`). */
 	anchorId: string;
-	/** Base de la página de texto, o null si no se genera. */
+	/**
+	 * Base de la página de texto (`/leyes/<id>/texto/`, que se renderiza en cada
+	 * petición: todas las leyes la tienen). Opcional porque es un componente
+	 * suelto: si no se pasa, la tarjeta cae al BOE.
+	 */
 	textBase?: string | null;
 	/** Título corto de norma citada → id de la ley, cuando no es ambiguo. */
 	lawLinks?: ReadonlyMap<string, string>;
@@ -29,6 +36,7 @@ interface Props {
 
 const {
 	finding,
+	normId = null,
 	anchorId,
 	textBase = null,
 	lawLinks = new Map(),
@@ -50,10 +58,20 @@ const linkedNormId = external
 const blockAnchor = finding.block_title
 	? headingAnchor(finding.block_title)
 	: null;
-const blockHref =
+// La página de texto propia (`/leyes/<id>/texto/`, renderizada en cada petición
+// por la API detrás del Worker) es la primera opción: el bloque se abre allí,
+// con su contexto. El respaldo al BOE solo entra si quien monta la tarjeta no
+// pasa `textBase` (la prop es opcional): sin enlace, la tarjeta describiría algo
+// que el lector no puede consultar.
+const textHref =
 	textBase && finding.block_title
 		? `${textBase}${blockAnchor ? `#${blockAnchor}` : ""}`
 		: null;
+const boeHref = normId ? boeUrl(normId, finding.block_id) : null;
+const blockHref = textHref ?? boeHref;
+const blockHrefLabel = textHref
+	? `Ver «${finding.block_title}» en el texto completo`
+	: `Ver «${finding.block_title}» en el BOE`;
 const basisLabel =
 	finding.basis === "structural" ? "estructural" : "según metadatos";
 const basisTitle =
@@ -82,6 +100,10 @@ const basisTitle =
 
 	<p class="finding-message">{finding.message}</p>
 
+	{meta?.description && (
+		<p class="finding-meaning">{meta.description}</p>
+	)}
+
 	{finding.context && (
 		<blockquote class="finding-context">
 			{before}
@@ -93,7 +115,13 @@ const basisTitle =
 	<div class="finding-meta">
 		{finding.block_title &&
 			(blockHref ? (
-				<a class="finding-block" href={blockHref}>
+				<a
+					class="finding-block"
+					href={blockHref}
+					title={blockHrefLabel}
+					target={textHref ? undefined : "_blank"}
+					rel={textHref ? undefined : "noopener"}
+				>
 					{finding.block_title}
 					<span class="finding-arrow" aria-hidden="true">→</span>
 				</a>
@@ -176,6 +204,14 @@ const basisTitle =
 		font-size: 0.9375rem;
 		line-height: 1.55;
 		color: var(--text);
+	}
+	/* Qué significa el hallazgo y qué supone. Sin esto la tarjeta solo dice
+	   «numeración repetida» y el lector no sabe qué está viendo. */
+	.finding-meaning {
+		margin: 0.375rem 0 0;
+		font-size: 0.8125rem;
+		line-height: 1.6;
+		color: var(--text-secondary);
 	}
 	.finding-context {
 		margin: 0.625rem 0 0;
