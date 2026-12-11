@@ -18,6 +18,8 @@ import FindingCard from "./FindingCard.astro";
 
 interface Props {
 	findings: BuildFinding[];
+	/** Id de la ley, para enlazar cada bloque a su sitio comprobable. */
+	normId: string;
 	/** "h2" en una página propia, "h4" dentro de una ficha. */
 	level?: "h2" | "h4";
 	/** Muestra la base de cada hallazgo (structural | mechanical). */
@@ -30,6 +32,7 @@ interface Props {
 
 const {
 	findings,
+	normId,
 	level = "h4",
 	showBasis = false,
 	textBase = null,
@@ -48,8 +51,9 @@ const rest = ordered.slice(VISIBLE);
 	<Heading class="section-heading">Revisión estructural</Heading>
 	<p class="findings-intro">
 		Comprobaciones automáticas de estructura: citas a artículos que no
-		existen, numeraciones repetidas o normas citadas que ya no están
-		vigentes. No valoran el contenido de la ley.
+		existen, numeraciones repetidas o leyes citadas que ya no están
+		vigentes. No valoran el contenido de la ley. Cada tarjeta enlaza el
+		artículo donde se puede comprobar.
 	</p>
 
 	<p class="findings-summary">
@@ -72,6 +76,7 @@ const rest = ordered.slice(VISIBLE);
 		{visible.map((finding, index) => (
 			<FindingCard
 				finding={finding}
+				{normId}
 				anchorId={`hallazgo-${index + 1}`}
 				{textBase}
 				{lawLinks}
@@ -90,6 +95,7 @@ const rest = ordered.slice(VISIBLE);
 				{rest.map((finding, index) => (
 					<FindingCard
 						finding={finding}
+						{normId}
 						anchorId={`hallazgo-${VISIBLE + index + 1}`}
 							{textBase}
 						{lawLinks}
