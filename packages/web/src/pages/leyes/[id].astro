@@ -34,7 +34,7 @@ import {
 	STATUS_LABELS,
 } from "../../lib/law-labels.ts";
 import { lawBody, renderLawHtml } from "../../lib/law-text.ts";
-import { buildLawLinkIndex } from "../../lib/findings.ts";
+import { getLawIndex } from "../../lib/law-index.ts";
 import {
 	fichaSeoTitle,
 	getFicha,
@@ -50,7 +50,6 @@ interface RelatedLaw {
 
 export async function getStaticPaths() {
 	const laws = await getCollection("laws");
-	const allIds = new Set(laws.map((e) => e.data.identificador));
 
 	// Materias come from the build manifest (DB-sourced), not the .md frontmatter:
 	// the published leyes repo does not carry `materias`, so relying on frontmatter
@@ -128,17 +127,13 @@ export async function getStaticPaths() {
 			.map((x) => ({ id: x.l.id, titulo: x.l.titulo }));
 	}
 
-	// Título corto → id de la ley, para que un hallazgo pueda enlazar la norma
-	// que cita. Solo incluye títulos cortos únicos: dos leyes autonómicas
-	// homónimas quedan fuera y se muestran como texto.
-	const lawLinks = buildLawLinkIndex(byId.values());
-
+	// Título corto → id de la ley (lawLinks) se construye una vez por proceso:
+	// ver lib/law-index.ts. Metido en los props de cada path, el prerender en
+	// paralelo agotaba el heap a partir de ~12k leyes.
 	return laws.map((entry) => ({
 		params: { id: entry.data.identificador },
 		props: {
 			entry,
-			allIds,
-			lawLinks,
 			related: relatedFor(
 				entry.data.identificador,
 				materiasFor(entry.data.identificador, entry.data.materias),
@@ -148,7 +143,11 @@ export async function getStaticPaths() {
 	}));
 }
 
-const { entry, allIds, related, lawLinks } = Astro.props;
+const { entry, related } = Astro.props;
+// Corpus-wide lookups live in a memoized module rather than in the per-path
+// props: with parallel prerendering, props travel to the worker once per page
+// (~12.4k copies) and the build exhausted the heap. See lib/law-index.ts.
+const { allIds, lawLinks } = await getLawIndex();
 const { id } = Astro.params;
 const law = entry.data;
 // Never read law.ultima_actualizacion directly: it can lag the reforms list or
