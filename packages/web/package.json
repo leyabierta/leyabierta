@@ -9,9 +9,9 @@
 		"check": "astro check"
 	},
 	"dependencies": {
-		"@astrojs/react": "^6.0.1",
+		"@astrojs/react": "6.0.6",
 		"@lottiefiles/dotlottie-react": "^0.19.2",
-		"astro": "^7.1.1",
+		"astro": "7.5.0",
 		"diff2html": "3.4.56",
 		"js-yaml": "4.3.0",
 		"markdown-it": "^14.1.1",

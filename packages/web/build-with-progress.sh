@@ -158,7 +158,10 @@ while IFS= read -r line; do
   fi
 done < <(
   set +e
-  bunx astro build 2>&1
+  # --timings (Astro 7.4+) prints where the build spent its time (phases, page
+  # rendering, slowest pages) after "Complete!". Its lines never match the
+  # progress patterns above, so the page counter is unaffected.
+  bunx astro build --timings 2>&1
   rc=$?
   printf '\n__ASTRO_BUILD_EXIT__=%s\n' "$rc"
 )
