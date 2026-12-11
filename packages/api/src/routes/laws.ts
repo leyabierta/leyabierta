@@ -10,6 +10,7 @@ import type { CitizenSummaryService } from "../services/citizen-summary.ts";
 import type { DbService, LawRow } from "../services/db.ts";
 import type { GitService } from "../services/git.ts";
 import type { HybridSearcher } from "../services/hybrid-search.ts";
+import { renderLawTextPage } from "../services/law-text-page.ts";
 
 export interface SearchResponse {
 	data: LawRow[];
@@ -355,6 +356,58 @@ export function lawRoutes(
 						summary: "Get current law Markdown",
 						description:
 							"Returns the full canonical Markdown of a law (frontmatter + text) as text/markdown. Machine-readable source for AI agents.",
+						tags: ["Leyes"],
+					},
+				},
+			)
+
+			// 5c. GET /v1/laws/:id/texto — full consolidated text as an HTML region
+			.get(
+				"/laws/:id/texto",
+				async ({ params, set }) => {
+					const law = dbService.getLaw(params.id);
+					if (!law) {
+						set.status = 404;
+						set.headers["content-type"] = "text/plain; charset=utf-8";
+						return "Law not found";
+					}
+					const filePath = normFilepath(params.id, law.source_url, law.country);
+					const markdown = await gitService.getFileLatest(filePath);
+					if (markdown === null) {
+						set.status = 503;
+						return {
+							error: "Full text not available for this law",
+							code: "LAW_TEXT_UNAVAILABLE",
+							hint: `The consolidated text is not in our git repository yet. Read it at the BOE: https://www.boe.es/buscar/act.php?id=${encodeURIComponent(params.id)}`,
+						};
+					}
+					const page = renderLawTextPage({
+						id: params.id,
+						titulo: law.title,
+						rango: law.rank,
+						estado: law.status,
+						markdown,
+						pairs: dbService.getArticleSummariesFor(params.id),
+					});
+					set.headers["content-type"] = "text/html; charset=utf-8";
+					set.headers["cache-control"] = "public, max-age=300";
+					// The region is wrapped by the web Worker, which writes the <head>.
+					// HTTP headers are ASCII, and these values are Spanish titles with
+					// accents (and any quotes the law title carries), so they travel
+					// percent-encoded and the Worker decodeURIComponent()s them.
+					set.headers["x-texto-seo-title"] = encodeURIComponent(page.seoTitle);
+					set.headers["x-texto-og-title"] = encodeURIComponent(page.ogTitle);
+					set.headers["x-texto-description"] = encodeURIComponent(
+						page.description,
+					);
+					return page.html;
+				},
+				{
+					params: t.Object({ id: t.String() }),
+					detail: {
+						summary: "Get law full text as an HTML region",
+						description:
+							"Returns the full consolidated text of a law rendered as `text/html`: the page region only (no `<html>`, CSS or scripts), with each article's plain-language summary injected after its heading. Not a document — the web Worker wraps it and takes the `<title>`/OG/description values from the percent-encoded `x-texto-seo-title`, `x-texto-og-title` and `x-texto-description` response headers. 503 `LAW_TEXT_UNAVAILABLE` when the text is not in the repository yet.",
 						tags: ["Leyes"],
 					},
 				},

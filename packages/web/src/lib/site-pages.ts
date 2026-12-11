@@ -65,4 +65,8 @@ export const SITEMAP_EXCLUDED = new Map<string, string>([
 		"/cambios/reforma/",
 		"bare shell carries noindex; real reform URLs live in sitemap-reformas.xml",
 	],
+	[
+		"/leyes/texto/",
+		"bare shell of the text page; carries noindex; the real text pages (/leyes/<id>/texto/) are rendered at request time and never sitemapped",
+	],
 ]);

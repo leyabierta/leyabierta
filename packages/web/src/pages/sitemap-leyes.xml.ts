@@ -39,8 +39,8 @@ export const GET: APIRoute = async () => {
 		),
 	];
 
-	// The full-text pages (/leyes/<id>/texto/, only built with
-	// BUILD_TEXT_PAGES) are noindex and never listed.
+	// The full-text pages (/leyes/<id>/texto/) are rendered at request time,
+	// are noindex and are never listed here.
 	const entries = lawSitemapEntries(
 		laws.map((l) => l.data),
 		{

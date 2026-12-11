@@ -15,37 +15,68 @@
 # robots.txt ("Managed robots.txt" / AI Audit), antepone un bloque que
 # deshabilita crawlers de IA y fija ai-train=no, contradiciendo esta política.
 # Desactívala en el dashboard para que este fichero sea la única fuente.
+#
+# Las páginas de texto completo (/leyes/<id>/texto/, ~12.000) NO se rastrean.
+# Son una copia de consulta del texto, que es del BOE, llevan "noindex, follow":
+# el rastreador las descarga y las tira. Gastan presupuesto de rastreo y, sobre
+# todo, el cupo de 100.000 peticiones/día del plan gratuito de Workers, que
+# preferimos gastar en nuestro propio contenido. El Markdown para agentes está
+# en la API (/v1/laws/<id>/markdown) y el texto oficial en boe.es. Los grupos de
+# robots.txt son independientes: por eso el Disallow se repite en cada uno.
+#
+# /leyes/texto/ es la plantilla estática que el Worker rellena en cada una de
+# esas páginas: no es contenido, solo se sirve rellena.
 
 User-agent: *
 Content-Signal: search=yes,ai-input=yes,ai-train=yes,use=full
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 # Crawlers de IA — todos bienvenidos (contenido de dominio público)
 User-agent: GPTBot
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: ClaudeBot
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: PerplexityBot
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: Google-Extended
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: Applebot-Extended
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: CCBot
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: Bytespider
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: Amazonbot
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 User-agent: meta-externalagent
 Allow: /
+Disallow: /leyes/*/texto/
+Disallow: /leyes/texto/
 
 Sitemap: https://leyabierta.es/sitemap.xml

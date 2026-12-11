@@ -5,10 +5,11 @@
  * "articulo-90". For "Artículo 1 bis" returns "articulo-1-bis".
  *
  * This MUST stay in sync with the heading ID logic in
- * articleAnchor in packages/web/src/lib/law-text.ts (the ids on
- * /leyes/[id]/texto/, only built with BUILD_TEXT_PAGES) — both use the same
- * convention. Citation links on the web now go to the BOE using the
- * citation's `blockId` instead; this anchor is kept for API consumers.
+ * articleAnchor in packages/shared/src/law-text.ts (the ids on
+ * /leyes/[id]/texto/, rendered at request time by the API) — both use the same
+ * convention, so a citation's `anchor` lands on the right article there.
+ * Consumers that only hold the BOE `blockId` (a different id space) must keep
+ * linking to the BOE instead.
  *
  * Returns "" if the title doesn't look like an article reference.
  */
