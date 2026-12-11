@@ -144,6 +144,46 @@ describe("renderLawTextPage", () => {
 		expect(out.html.split(href).length - 1).toBe(3);
 	});
 
+	it("keeps the whole article path in hierarchical codes", () => {
+		const body = `---
+titulo: "Decreto Legislativo"
+identificador: "DOGC-f-2008-90017"
+rango: "decreto_legislativo"
+estado: "vigente"
+---
+
+# Decreto Legislativo
+
+### Artículo 3.1-1. Hecho imponible.
+
+Texto.
+
+### Artículo 3.1-3. Exención.
+
+Texto de la exención.
+`;
+		const { html } = renderLawTextPage({
+			id: "DOGC-f-2008-90017",
+			titulo: "Decreto Legislativo",
+			rango: "decreto_legislativo",
+			estado: "vigente",
+			markdown: body,
+			pairs: [["Artículo 3.1-3. Exención", "Los sujetos pasivos…", "a313"]],
+		});
+		// Each article keeps its own id: the finding card can compute it, and
+		// the old positional suffix is not what decides where a link lands.
+		expect(html).toContain('id="articulo-3-1-1"');
+		expect(html).toContain('id="articulo-3-1-3"');
+		expect(html).not.toContain('id="articulo-3-1"');
+		// And the previous id travels along, so a shared #articulo-3-1 still
+		// reaches the first article of the series.
+		expect(html).toContain('data-legacy-anchor="articulo-3-1"');
+		// The AI summary still lands next to its article.
+		expect(html).toMatch(
+			/<h4 id="articulo-3-1-3"[^>]*>[^<]*<\/h4><div class="article-summary"/,
+		);
+	});
+
 	it("returns the SEO values the Worker puts in the head", () => {
 		const out = render(PAIRS);
 		expect(out.ogTitle).toBe(`Texto completo — ${TITULO}`);

@@ -118,7 +118,19 @@ import Base from "../../../layouts/Base.astro";
 		/* Offset for scroll-to with sticky header */
 		#texto-content .law-content [id] { scroll-margin-top: 4rem; }
 		#texto-content .law-content hr { border: none; border-top: 1px solid var(--border-light); margin: 1.5rem 0 0.75rem; }
-		#texto-content .law-content :target { background: var(--accent-faint); }
+		/* Llegar desde un hallazgo o una cita debe notarse: el artículo se
+		   tiñe y la cita concreta lleva un mark visible (script abajo). */
+		#texto-content .law-content :target {
+			background: var(--accent-faint);
+			box-shadow: inset 3px 0 0 var(--accent);
+		}
+		#texto-content .law-content mark.cita {
+			background: var(--accent-bg);
+			color: inherit;
+			padding: 0.05em 0.15em;
+			border-radius: 2px;
+			border-bottom: 2px solid var(--accent-light);
+		}
 
 		/* ── Plain-language summary next to each article (AI) ──
 		   Warm cream = the system speaking in a human voice (DESIGN.md), set
@@ -241,6 +253,10 @@ import Base from "../../../layouts/Base.astro";
 
 	<!-- Build table of contents from headings in law content -->
 	<script is:inline>
+	// Designación de artículo: ruta numérica completa y sufijo latino. Copia
+	// literal del cuerpo de packages/shared/src/article-designation.ts, que no
+	// se puede importar en un script inline.
+	var ARTICLE_LABEL_RE = /^Art[ií]culo\s+(\d{1,5}(?:\s?[.\-]\s?\d{1,5})*(?:[.\-]?\s*(?:(?:bis|ter|qu[áa]ter|quater|quartum|quintum|sextum|cuarto|quinto|sexto|s[ée]ptimo|septimo|octavo|noveno|d[ée]cimo|decimo|quinquies|sexies|septies|octies|nonies|decies|sixties|[a-z]+decies|[a-z]*(?:vicies|tricies|quadragies|quinquagies|sexagies|septuagies|octogies|nonagies|centies))(?![a-záéíóúüñ])))?(?:\s?[.\-]\s?\d{1,5})*)/i;
 	(function() {
 		var tocList = document.getElementById('toc-list');
 		var lawContent = document.querySelector('.law-content');
@@ -260,12 +276,15 @@ import Base from "../../../layouts/Base.astro";
 			var text = h.textContent.replace(/\s+/g, ' ').trim();
 			if (text.length < 2) return;
 
-			// For articles (h5/h6), shorten to just "Art. N"
+			// For articles (h5/h6), shorten to "Art. 3.1-3" / "Art. 9 bis".
+			// The whole numeric path is the label: keeping only the first
+			// number turned every 3.1.x article into "Art. 3". Same grammar
+			// as packages/shared/src/article-designation.ts.
 			var label = text;
 			if (level >= 5) {
-				var artMatch = text.match(/^Art[ií]culo\s+(\d+[-\d]*)/i);
+				var artMatch = text.match(ARTICLE_LABEL_RE);
 				if (artMatch) {
-					label = 'Art. ' + artMatch[1];
+					label = 'Art. ' + artMatch[1].replace(/\s+/g, ' ');
 				}
 			}
 
@@ -327,6 +346,94 @@ import Base from "../../../layouts/Base.astro";
 			}
 		}, { passive: true });
 		updateTocHighlight();
+	})();
+	</script>
+
+	<!-- Anclas antiguas y cita del hallazgo que trajo aquí al lector -->
+	<script is:inline>
+	(function() {
+		var lawContent = document.querySelector('.law-content');
+		if (!lawContent) return;
+
+		// #articulo-3-1 (regla anterior) ya no es el id de nadie: cada
+		// encabezado expone su id antiguo en data-legacy-anchor.
+		var hash = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
+		var target = hash ? document.getElementById(hash) : null;
+		if (hash && !target) {
+			var legacyHeads = lawContent.querySelectorAll('[data-legacy-anchor]');
+			for (var i = 0; i < legacyHeads.length; i++) {
+				if (legacyHeads[i].getAttribute('data-legacy-anchor') === hash) {
+					target = legacyHeads[i];
+					break;
+				}
+			}
+			if (target) {
+				history.replaceState(null, '', '#' + target.id);
+				target.scrollIntoView({ block: 'start' });
+			}
+		}
+
+		// La tarjeta de un hallazgo enlaza con ?cita=<texto>: se resalta esa
+		// cita dentro del artículo para que el lector vea qué comprobar, no
+		// solo dónde. Sin JavaScript se aterriza igual en el artículo.
+		var cita = (new URLSearchParams(location.search).get('cita') || '')
+			.replace(/^[«“"'\s]+|[»”"'\s]+$/g, '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		if (!cita || !target || !/^H[2-6]$/.test(target.tagName)) return;
+
+		var level = parseInt(target.tagName.charAt(1));
+		function collect(node, out) {
+			if (node.nodeType === 3) {
+				if (node.nodeValue.trim()) out.push(node);
+				return;
+			}
+			if (node.nodeType !== 1) return;
+			if (/^(SCRIPT|STYLE|MARK)$/.test(node.tagName)) return;
+			// El resumen con IA no es el texto legal: la cita se marca en el
+			// articulado, no en la explicación.
+			if (node.classList && node.classList.contains('article-summary')) return;
+			for (var child = node.firstChild; child; child = child.nextSibling) {
+				collect(child, out);
+			}
+		}
+		var nodes = [];
+		for (var el = target.nextElementSibling; el; el = el.nextElementSibling) {
+			if (/^H[2-6]$/.test(el.tagName) && parseInt(el.tagName.charAt(1)) <= level) break;
+			collect(el, nodes);
+		}
+
+		function escapeRegExp(value) {
+			return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		}
+		var body = cita.split(' ').map(escapeRegExp).join('\\s+');
+		// "artículo 3" no debe marcar el principio de "Artículo 3.1.3".
+		var pattern = new RegExp('(^|[^0-9a-záéíóúüñ])(' + body + ')(?![0-9a-záéíóúüñ]|[.\\-]?\\d)', 'i');
+
+		function markFirst(list) {
+			for (var n = 0; n < list.length; n++) {
+				var node = list[n];
+				var found = pattern.exec(node.nodeValue);
+				if (!found) continue;
+				var start = found.index + found[1].length;
+				var end = start + found[2].length;
+				var mark = document.createElement('mark');
+				mark.className = 'cita';
+				var range = document.createRange();
+				range.setStart(node, start);
+				range.setEnd(node, end);
+				range.surroundContents(mark);
+				mark.scrollIntoView({ block: 'center' });
+				return true;
+			}
+			return false;
+		}
+		// El articulado primero; si la cita solo está en el encabezado, se
+		// marca ahí. Nunca en el resumen con IA, que no es texto legal.
+		if (markFirst(nodes)) return;
+		var headNodes = [];
+		collect(target, headNodes);
+		markFirst(headNodes);
 	})();
 	</script>
 </Base>

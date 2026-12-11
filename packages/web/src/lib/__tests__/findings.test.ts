@@ -149,6 +149,32 @@ describe("splitContext", () => {
 		expect(parts.after).toBe(" de la Ley 30/1992…");
 	});
 
+	test("no marca «artículo 3» dentro de «Artículo 3.1.3»", () => {
+		// El contexto citaba el 3.1.3 y la tarjeta decía que no existía el 3:
+		// el mark caía en el encabezado del artículo que sí existe.
+		const parts = splitContext(
+			"Artículo 3.1.3 Exención. Los sujetos pasivos…",
+			"Artículo 3",
+		);
+		expect(parts.match).toBeNull();
+	});
+
+	test("marca la cita jerárquica completa", () => {
+		const parts = splitContext(
+			"Artículo 3.1.3 Exención. Los sujetos pasivos…",
+			"Artículo 3.1.3",
+		);
+		expect(parts.before).toBe("");
+		expect(parts.match).toBe("Artículo 3.1.3");
+		expect(parts.after).toBe(" Exención. Los sujetos pasivos…");
+	});
+
+	test("no confunde «artículo 3» con «artículo 3 bis»", () => {
+		expect(
+			splitContext("el artículo 3 bis de la ley", "artículo 3").match,
+		).toBeNull();
+	});
+
 	test("si la cita no aparece, devuelve el contexto entero", () => {
 		expect(splitContext("Disposición adicional primera", "a:13")).toEqual({
 			before: "Disposición adicional primera",

@@ -24,6 +24,7 @@
  *    verificar.
  */
 
+import { parseArticleDesignation } from "../../../shared/src/article-designation.ts";
 import {
 	type Designation,
 	type DisposicionDesignation,
@@ -100,6 +101,23 @@ export interface DesignationSummary {
 	readonly byKey: ReadonlyMap<string, readonly string[]>;
 	/** Id de bloque → su designación. */
 	readonly own: ReadonlyMap<string, Designation>;
+	/**
+	 * Id de bloque → ruta numérica completa, cuando el título la tiene
+	 * ("Artículo 3.1-3" → `3-1-3`). `own` sigue guardando la lectura de
+	 * siempre (artículo 3, sufijo ".1-3"); la ruta es la que distingue 28.1.1
+	 * de 28.1.4 y la que casa la cita "artículo 1.1.3" con el bloque.
+	 */
+	readonly articlePath: ReadonlyMap<
+		string,
+		{ readonly path: string; readonly raw: string }
+	>;
+	/**
+	 * Todas las rutas de bloque y sus ancestros por segmento ("13", "13-1",
+	 * "13-1-1"): una cita al artículo 13 vale si existe su 13.1-1.
+	 */
+	readonly articlePaths: ReadonlySet<string>;
+	/** Rutas completas de bloque, sin los ancestros: `3-1-3`, no `3-1`. */
+	readonly articlePathKeys: ReadonlySet<string>;
 	/** Bloques que son un fragmento de un artículo, no el artículo entero. */
 	readonly fragments: ReadonlySet<string>;
 	/** Rangos de artículos agrupados en un único bloque por el BOE. */
@@ -144,6 +162,9 @@ export function summarizeDesignations(
 		derogatoria: 0,
 		final: 0,
 	};
+	const articlePath = new Map<string, { path: string; raw: string }>();
+	const articlePathKeys = new Set<string>();
+	const articlePaths = new Set<string>();
 	let articleCount = 0;
 	let disposicionCount = 0;
 	let maxArticle = 0;
@@ -158,6 +179,22 @@ export function summarizeDesignations(
 	}> = [];
 
 	for (const block of blocks) {
+		// La ruta numérica se registra aunque el título no sea una designación
+		// reconocible: "Artículo 3.1.3 Exención" (sin punto tras el número) no
+		// entra en `byKey`, pero sí existe como bloque 3-1-3.
+		const parsedPath = parseArticleDesignation(block.title);
+		if (parsedPath) {
+			articlePath.set(block.id, {
+				path: parsedPath.path,
+				raw: parsedPath.raw,
+			});
+			articlePathKeys.add(parsedPath.path);
+			let prefix = "";
+			for (const segment of parsedPath.path.split("-")) {
+				prefix = prefix ? `${prefix}-${segment}` : segment;
+				articlePaths.add(prefix);
+			}
+		}
 		const range = parseArticleRange(block.title);
 		if (range) {
 			articleRanges.push(range);
@@ -209,6 +246,9 @@ export function summarizeDesignations(
 	return {
 		byKey,
 		own,
+		articlePath,
+		articlePathKeys,
+		articlePaths,
 		fragments,
 		articleRanges,
 		articleCount,
@@ -229,6 +269,16 @@ function designationLabel(designation: Designation): string {
 			: ` ${designation.suffix}`
 		: "";
 	return `artículo ${designation.number}${suffix}`;
+}
+
+/**
+ * Etiqueta de una cita con ruta escrita ("artículo 3.1.9"); sin ruta, la
+ * designación leída de siempre ("artículo 5 bis").
+ */
+function citationLabel(citation: Citation, designation: Designation): string {
+	return citation.pathRaw
+		? `artículo ${citation.pathRaw}`
+		: designationLabel(designation);
 }
 
 function contextWindow(text: string, start: number, end: number): string {
@@ -334,6 +384,16 @@ function checkExternalDesignation(
 
 	const key = designationKey(designation);
 	if (target.designations.has(key)) return;
+	// Ruta jerárquica completa ("artículo 1.1.3" del código citado) y cita a
+	// su nivel padre ("artículo 13" con bloques 13.1-1…): la norma citada
+	// puede numerar así, y `designation` no ve más allá del primer punto.
+	if (citation.path !== undefined) {
+		if (target.designationPaths?.has(citation.path)) return;
+		if (/-\d+$/.test(citation.pathRaw ?? "")) {
+			const parent = citation.path.slice(0, citation.path.lastIndexOf("-"));
+			if (target.designationPathKeys?.has(parent)) return;
+		}
+	}
 	// Mismo caso que en la resolución interna: "329-2" puede ser el apartado 2
 	// del artículo 329, no un subartículo inexistente.
 	const hyphenBase = /^(a:\d+)-\d+$/.exec(key);
@@ -353,8 +413,10 @@ function checkExternalDesignation(
 		kind: "dangling",
 		basis: "structural",
 		citation: citation.raw,
-		target: `${linked.shortTitle}#${key}`,
-		message: `«${designationLabel(designation)}» no aparece en «${target.shortTitle}».`,
+		target: `${linked.shortTitle}#${
+			citation.path !== undefined ? `a:${citation.path}` : key
+		}`,
+		message: `«${citationLabel(citation, designation)}» no aparece en «${target.shortTitle}».`,
 		offset: citation.start,
 		context: contextWindow(block.text, citation.start, citation.end),
 	});
@@ -553,22 +615,41 @@ export function lintNorm(
 
 	for (const [key, blockIds] of summary.byKey) {
 		if (blockIds.length < 2) continue;
+		// Bloques con rutas jerárquicas distintas no comparten designación:
+		// "Artículo 28.1.1" y "Artículo 28.1.4" caían ambos en `a:28` y se
+		// denunciaban como la misma numeración repetida cuatro veces.
+		const byPath = new Map<string, string[]>();
+		for (const blockId of blockIds) {
+			// "Artículos 800" o "Artículos 3 bis.2-1 a 3 bis.2-8": el encabezado
+			// en plural agrupa articulado, no es un artículo más de la serie.
+			// Sin esto, los bloques de rango se denunciaban como el mismo
+			// "artículo 3 bis" repetido y la serie "3 bis" desaparecía.
+			if (/^\s*(?:Art[ií]culos|Arts\.)/i.test(titleOf.get(blockId) ?? ""))
+				continue;
+			const route = summary.articlePath.get(blockId)?.path ?? key;
+			const bucket = byPath.get(route);
+			if (bucket) bucket.push(blockId);
+			else byPath.set(route, [blockId]);
+		}
 		// "Disposición adicional única" y "Disposición adicional primera" no
 		// son la misma designación: el BOE numera como única la disposición
 		// que no tiene hermanas y la conserva al añadir otras. Colapsarlas a
 		// "1" produce un duplicado que el documento no tiene.
 		const bySegment = new Map<string, string[]>();
-		for (const blockId of blockIds) {
-			// Los fragmentos ("Artículo 398.a") no duplican el artículo entero.
-			if (summary.fragments.has(blockId)) continue;
-			const seg = segmentOf.get(blockId) ?? 0;
-			const variant = UNIQUE_DESIGNATION_RE.test(titleOf.get(blockId) ?? "")
-				? "unica"
-				: "ordinaria";
-			const bucketKey = `${seg}|${variant}`;
-			const bucket = bySegment.get(bucketKey);
-			if (bucket) bucket.push(blockId);
-			else bySegment.set(bucketKey, [blockId]);
+		for (const ids of byPath.values()) {
+			if (ids.length < 2) continue;
+			for (const blockId of ids) {
+				// Los fragmentos ("Artículo 398.a") no duplican el artículo entero.
+				if (summary.fragments.has(blockId)) continue;
+				const seg = segmentOf.get(blockId) ?? 0;
+				const variant = UNIQUE_DESIGNATION_RE.test(titleOf.get(blockId) ?? "")
+					? "unica"
+					: "ordinaria";
+				const bucketKey = `${seg}|${variant}`;
+				const bucket = bySegment.get(bucketKey);
+				if (bucket) bucket.push(blockId);
+				else bySegment.set(bucketKey, [blockId]);
+			}
 		}
 
 		for (const ids of bySegment.values()) {
@@ -580,17 +661,21 @@ export function lintNorm(
 			// nada con «a1-13» y el id ya viaja en `blockId` para quien depura.
 			const blockId = ids[1]!;
 			const designation = summary.own.get(blockId)!;
+			const route = summary.articlePath.get(blockId);
+			const label = route
+				? `artículo ${route.raw}`
+				: designationLabel(designation);
 			findings.push({
 				normId: norm.id,
 				blockId,
 				family: "numbering",
 				kind: "duplicate",
 				basis: "structural",
-				citation: designationLabel(designation),
-				target: key,
-				message: `«${designationLabel(designation)}» aparece ${ids.length} veces en el texto.`,
+				citation: label,
+				target: route ? `a:${route.path}` : key,
+				message: `«${label}» aparece ${ids.length} veces en el texto.`,
 				offset: 0,
-				context: designationLabel(designation),
+				context: label,
 			});
 		}
 	}
@@ -660,12 +745,17 @@ export function lintNorm(
 			}
 
 			// El texto del bloque repite su propio título ("Artículo 5. …").
-			if (
-				own &&
-				citation.start <= block.title.length + 2 &&
-				designationKey(designation) === designationKey(own)
-			) {
-				continue;
+			// En los códigos el título y el encabezado interior no siempre se
+			// escriben igual ("Artículo 3.1-3" / "Artículo 3.1.3"): la ruta
+			// manda, y sin ella el bloque se denunciaba a sí mismo.
+			if (own && citation.start <= block.title.length + 2) {
+				const ownPath = summary.articlePath.get(block.id)?.path;
+				if (
+					designationKey(designation) === designationKey(own) ||
+					(citation.path !== undefined && citation.path === ownPath)
+				) {
+					continue;
+				}
 			}
 
 			if (derogatoria || nearDerogation(block.text, citation.start)) continue;
@@ -718,6 +808,27 @@ export function lintNorm(
 					continue;
 				}
 				if (summary.byKey.has(key)) continue;
+				// Ruta jerárquica: "artículo 1.1.3" contra el bloque "Artículo
+				// 1.1-3". La lectura de `designation` no ve más allá del primer
+				// punto (para no confundir un apartado con un artículo), así
+				// que la ruta es la que decide aquí. Incluye los ancestros:
+				// "el artículo 13" remite al 13.1-1…13.1-9 entero.
+				if (
+					citation.path !== undefined &&
+					summary.articlePaths.has(citation.path)
+				) {
+					continue;
+				}
+				// "artículo 4.1.2-3": el último tramo con guion puede ser el
+				// apartado 3 del artículo 4.1-2 (mismo criterio que
+				// `hyphenBase` abajo, sobre la ruta escrita con puntos).
+				if (
+					citation.path !== undefined &&
+					/-\d+$/.test(citation.pathRaw ?? "")
+				) {
+					const parent = citation.path.slice(0, citation.path.lastIndexOf("-"));
+					if (summary.articlePathKeys.has(parent)) continue;
+				}
 				// Una cita interna a un número superior al último de la norma casi
 				// nunca señala un bloque roto de esta norma: es la remisión a la
 				// ley que se modifica o se desarrolla, escrita sin nombrarla ("el
@@ -759,8 +870,8 @@ export function lintNorm(
 					kind: "dangling",
 					basis: "structural",
 					citation: citation.raw,
-					target: key,
-					message: `«${designationLabel(designation)}» no aparece en esta ley.`,
+					target: citation.path !== undefined ? `a:${citation.path}` : key,
+					message: `«${citationLabel(citation, designation)}» no aparece en esta ley.`,
 					offset: citation.start,
 					context: contextWindow(block.text, citation.start, citation.end),
 				});

@@ -63,9 +63,17 @@ const blockAnchor = finding.block_title
 // con su contexto. El respaldo al BOE solo entra si quien monta la tarjeta no
 // pasa `textBase` (la prop es opcional): sin enlace, la tarjeta describiría algo
 // que el lector no puede consultar.
+//
+// `?cita=` viaja para que el texto resalte la cita dentro del artículo al
+// llegar: antes se aterrizaba en el bloque correcto sin ninguna señal de qué
+// había que comprobar.
+const cita =
+	finding.citation.trim() !== ""
+		? `?cita=${encodeURIComponent(finding.citation)}`
+		: "";
 const textHref =
 	textBase && finding.block_title
-		? `${textBase}${blockAnchor ? `#${blockAnchor}` : ""}`
+		? `${textBase}${cita}${blockAnchor ? `#${blockAnchor}` : ""}`
 		: null;
 const boeHref = normId ? boeUrl(normId, finding.block_id) : null;
 const blockHref = textHref ?? boeHref;
