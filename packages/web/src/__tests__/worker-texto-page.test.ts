@@ -280,6 +280,10 @@ describe("worker /leyes/<id>/texto/", () => {
 			redirect: "manual",
 		});
 		expect(res.status).toBe(302);
-		expect(res.headers.get("location")).toBe("/leyes/BOE-A-1889-4763/texto/");
+		// Absolute: `Response.redirect()` resolves the value with `new URL()` and no
+		// base, so a relative target throws in workerd (a 500 in production).
+		expect(res.headers.get("location")).toBe(
+			"https://leyabierta.es/leyes/BOE-A-1889-4763/texto/",
+		);
 	});
 });

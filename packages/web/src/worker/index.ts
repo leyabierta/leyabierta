@@ -698,8 +698,11 @@ export default {
 		// Old `?tab=texto` links: our own full-text page now exists.
 		// 302, not 301: browsers cache a 301 to a target for good, and this one
 		// has already changed once (BOE → our page).
+		// Absolute, not a bare path: `Response.redirect()` runs the value through
+		// `new URL()` with no base, so workerd throws on a relative target (Bun
+		// accepts it, which is why the test passed while production answered 500).
 		const textTab = legacyTextTabRedirect(url);
-		if (textTab) return Response.redirect(textTab, 302);
+		if (textTab) return Response.redirect(new URL(textTab, url).toString(), 302);
 
 		// Full text of a law: no static file, rendered at request time from the
 		// shell + the API's region HTML (lib/texto-render.ts).
