@@ -2,16 +2,22 @@ import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 
 export default defineConfig({
-	// NOT enabled: experimental.parallelPrerender. Measured 2026-12-11 on the CI
-	// runner, 12,507 law pages, astro build wall time: main/7.1.1 58.18 s, 7.5.0
-	// with parallelPrerender workers:4 ~59 s. No gain — on four cores the render
-	// phase is not CPU-starved, and each worker re-loads the ~100 MB article
-	// summaries manifest, which eats what the extra threads win. It also costs
-	// the two diagnostics this PR adds: workers interleave stdout, so the
-	// progress counter in build-with-progress.sh undercounts (7,774 of 12,507)
-	// and the --timings table never reaches the log. It does help local builds,
-	// which are network-bound (one API call per page when no manifest is
-	// present): 5m18s -> 1m08s. Re-test for local dev, not for CI.
+	// Renders static pages on worker threads. Rendering is 83% of the build and
+	// ran on one thread; measured locally with both build manifests present (the
+	// CI regime — no per-page API calls), 12,447 pages:
+	//
+	//   sequential (main, build.concurrency 4)   40.68 s   render 28.81 s
+	//   workers 4 x build.concurrency 4          14.29 s   render  9.65 s
+	//   workers 4 x build.concurrency 1          22.53 s   render 14.79 s
+	//
+	// CI is different: the first attempt there (workers 4 x concurrency 4, i.e.
+	// 16 pages in flight on a 4-vCPU runner) came out ~59 s against 52 s
+	// sequential. That is oversubscription — each worker also re-runs the page
+	// module's top-level work (the lastmod state loads once per worker). Hence
+	// concurrency 1 below: 4 pages in flight, one per worker, the same total
+	// parallelism the sequential build had. If CI still shows no gain, the runner
+	// cannot give this build more than one core and the flag should go.
+	experimental: { parallelPrerender: { workers: 4 } },
 	integrations: [react()],
 	site: "https://leyabierta.es",
 	vite: {
@@ -33,6 +39,8 @@ export default defineConfig({
 	output: "static",
 	trailingSlash: "always",
 	build: {
-		concurrency: 4,
+		// One page per worker under parallelPrerender (see above); 4 x 4 = 16 in
+		// flight was what oversubscribed the 4-vCPU CI runner.
+		concurrency: 1,
 	},
 });
