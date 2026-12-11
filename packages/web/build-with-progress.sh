@@ -181,11 +181,15 @@ if [ "$BUILD_STATUS" != "0" ]; then
 fi
 
 ELAPSED=$(( $(date +%s) - START ))
-# Report astro's own count. The per-page progress counter is best-effort: it
-# parses log lines and silently undercounts when astro's output interleaves
-# (with prerender workers on it reported 7,774 of 12,536). Fall back to the html
-# files in dist — 7 fewer than the page total, since /feed.xml, /lastmod.json,
-# the sitemaps and /llms.txt are routes too — and then to the counter.
+# Report astro's own count, from its "N page(s) built in" line. The per-page
+# progress counter is best-effort: it parses log lines and silently undercounts
+# when astro's output interleaves (with prerender workers on it reported 7,774
+# of 12,536). Fall back to the html files in dist, then to the counter.
+#
+# Caveat, measured on the same build: the --timings table reports a slightly
+# higher page total than this line (12,535 vs 12,528). The "page(s) built"
+# number is the one that matches the files actually written to dist, so it is
+# the one reported here.
 BUILT="$PAGES_BUILT"
 if [ -z "$BUILT" ]; then
   BUILT=$(find dist -name '*.html' -type f 2>/dev/null | wc -l | tr -d ' ')
