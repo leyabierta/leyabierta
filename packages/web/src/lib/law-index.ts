@@ -11,6 +11,11 @@
  * Building them once per process instead — the prerender worker pulls this
  * module into its own graph, so it builds its own copy — takes them out of the
  * per-path payload entirely.
+ *
+ * Cost of that trade: `getCollection("laws")` now runs once in the main process
+ * (in `getStaticPaths`) plus once per prerender worker — 5 reads with
+ * `workers: 4` instead of 1. Cheap against 12.4k serialized prop copies, but
+ * worth remembering if worker startup ever shows up in `--timings`.
  */
 import { getCollection } from "astro:content";
 import { buildLawLinkIndex } from "./findings";

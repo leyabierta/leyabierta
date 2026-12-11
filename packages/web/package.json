@@ -28,6 +28,6 @@
 		"@types/react-dom": "^19.2.3",
 		"@types/sanitize-html": "^2.16.1",
 		"gray-matter": "^4.0.3",
-		"typescript": "^7.0.2"
+		"typescript": "^6"
 	}
 }
