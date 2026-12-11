@@ -187,9 +187,16 @@ export function splitContext(
 			.replace(/^[«“"']+|[»”"']+$/g, "")
 			.trim(),
 	].filter(Boolean);
+	const suffix =
+		"(?:bis|ter|qu[áa]ter|quater|quinquies|sexies|septies|octies|nonies|decies)";
 	for (const candidate of candidates) {
+		const body = escapeRegExp(candidate).replace(/\s+/g, "\\s+");
+		// La cita tiene que terminar donde termina la designación: "artículo 3"
+		// no puede marcar el principio de "Artículo 3.1.3" (el caso que hacía
+		// que una tarjeta citara el 3.1.3 mientras decía que no existía el 3),
+		// ni el de "artículo 3 bis".
 		const pattern = new RegExp(
-			escapeRegExp(candidate).replace(/\s+/g, "\\s+"),
+			`(?<![0-9a-záéíóúüñ])${body}(?![0-9a-záéíóúüñ]|[.\\-]?\\d|\\s*${suffix}\\b)`,
 			"i",
 		);
 		const found = pattern.exec(context);

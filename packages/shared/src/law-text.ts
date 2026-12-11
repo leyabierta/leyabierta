@@ -13,18 +13,24 @@
 
 import MarkdownIt from "markdown-it";
 import sanitizeHtml from "sanitize-html";
+import {
+	legacyArticleDesignation,
+	parseArticleDesignation,
+} from "./article-designation.ts";
 
 /**
  * Predictable id for an article heading: "Artículo 90. ..." → "articulo-90",
- * "Artículo 1 bis" → "articulo-1-bis". Mirrors buildArticleAnchor in
- * packages/api/src/services/rag/anchor.ts, which the Q&A citations link to.
+ * "Artículo 1 bis" → "articulo-1-bis", "Artículo 3.1-3" → "articulo-3-1-3".
+ *
+ * The full numeric path matters: with only the first segment, every article in
+ * a code's 3.1 series collided on `articulo-3-1` and the renderer's positional
+ * suffix (`-2`, `-3`…) decided the id, which the finding cards and the Q&A
+ * citations cannot reproduce. The parser is shared with the API anchor and the
+ * reference linter (packages/shared/src/article-designation.ts).
  */
 export function articleAnchor(text: string): string | null {
-	const m = text.match(
-		/^Art[ií]culo\s+(\d+(?:\.\d+)?(?:\s*(?:bis|ter|quater|quinquies|sexies|septies))?)/i,
-	);
-	if (!m) return null;
-	return `articulo-${m[1]!.toLowerCase().replace(/\s+/g, "-").replace(/\./g, "-")}`;
+	const designation = parseArticleDesignation(text);
+	return designation ? `articulo-${designation.path}` : null;
 }
 
 function slugify(text: string): string {
@@ -49,6 +55,8 @@ export function headingAnchor(text: string): string | null {
 
 interface RenderEnv {
 	usedIds: Map<string, number>;
+	/** Ids de la regla anterior, para no romper enlaces ya compartidos. */
+	usedLegacyIds: Map<string, number>;
 }
 
 // Shift all heading levels down by 1 (h1→h2, h2→h3, etc.) so the page has a
@@ -75,7 +83,16 @@ md.renderer.rules.heading_open = (
 			if (base) {
 				const seen = env.usedIds.get(base) ?? 0;
 				env.usedIds.set(base, seen + 1);
-				token.attrSet("id", seen === 0 ? base : `${base}-${seen + 1}`);
+				const id = seen === 0 ? base : `${base}-${seen + 1}`;
+				token.attrSet("id", id);
+				const legacy = legacyArticleDesignation(text);
+				if (legacy) {
+					const legacySeen = env.usedLegacyIds.get(legacy) ?? 0;
+					env.usedLegacyIds.set(legacy, legacySeen + 1);
+					const legacyId =
+						legacySeen === 0 ? legacy : `${legacy}-${legacySeen + 1}`;
+					if (legacyId !== id) token.attrSet("data-legacy-anchor", legacyId);
+				}
 			}
 		}
 	}
@@ -98,7 +115,10 @@ export function lawBody(raw: string): string {
  * since it never touches heading text or ids.
  */
 export function renderLawHtml(body: string, sanitize = true): string {
-	const html = md.render(body, { usedIds: new Map() } satisfies RenderEnv);
+	const html = md.render(body, {
+		usedIds: new Map(),
+		usedLegacyIds: new Map(),
+	} satisfies RenderEnv);
 	if (!sanitize) return html;
 	return sanitizeHtml(html, {
 		allowedTags: [
@@ -140,11 +160,11 @@ export function renderLawHtml(body: string, sanitize = true): string {
 			td: ["colspan", "rowspan"],
 			span: ["class"],
 			div: ["class"],
-			h2: ["id"],
-			h3: ["id"],
-			h4: ["id"],
-			h5: ["id"],
-			h6: ["id"],
+			h2: ["id", "data-legacy-anchor"],
+			h3: ["id", "data-legacy-anchor"],
+			h4: ["id", "data-legacy-anchor"],
+			h5: ["id", "data-legacy-anchor"],
+			h6: ["id", "data-legacy-anchor"],
 		},
 		allowedSchemes: ["https", "http"],
 	});

@@ -27,6 +27,15 @@ export interface NormRecord {
 	readonly jurisdiction: string;
 	/** Designaciones estructurales de los bloques actuales de la norma. */
 	readonly designations: ReadonlySet<string>;
+	/**
+	 * Rutas numéricas de los bloques y sus ancestros ("13", "13-1",
+	 * "13-1-1"), para comprobar la numeración jerárquica de los códigos en
+	 * las citas a otra ley. Opcional: los índices construidos a mano en las
+	 * pruebas solo necesitan `designations`.
+	 */
+	readonly designationPaths?: ReadonlySet<string>;
+	/** Rutas completas de bloque, sin ancestros. */
+	readonly designationPathKeys?: ReadonlySet<string>;
 	/** Rangos de artículos agrupados por el BOE en un solo bloque. */
 	readonly articleRanges: ReadonlyArray<readonly [number, number]>;
 	/** Cuántas designaciones de cada clase existen (0 = no verificable). */

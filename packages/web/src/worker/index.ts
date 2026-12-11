@@ -639,7 +639,14 @@ async function renderTextoResponse(
 		// The BOE republishes a consolidated text on working-day mornings and the
 		// deploy that follows purges the zone cache (deploy.yml), so a day at the
 		// edge is safe: a reform surfaces with the same day's deploy.
-		"cache-control": "public, s-maxage=86400, stale-while-revalidate=604800",
+		//
+		// `?cita=` (the phrase a finding asks the reader to check) is arbitrary
+		// user input: caching one entry per value would let anyone fill the
+		// edge cache. Those requests are rendered and not stored; the plain
+		// page keeps its day of caching.
+		"cache-control": url.searchParams.has("cita")
+			? "private, no-store"
+			: "public, s-maxage=86400, stale-while-revalidate=604800",
 		// Intentionally not indexable: the text is the BOE's, our own content is
 		// indexed on /leyes/<id>/. The shell's meta says the same; this header
 		// also covers a crawler that only looks at headers.

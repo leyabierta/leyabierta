@@ -24,6 +24,7 @@
  * se resuelve con confianza se deja fuera, no se inventa.
  */
 
+import { parseDesignationBody } from "../../../shared/src/article-designation.ts";
 import {
 	type Designation,
 	normalizeArticleSuffix,
@@ -80,6 +81,14 @@ export interface Citation {
 	readonly quoted: boolean;
 	readonly scope: "internal" | "external";
 	readonly designation?: Designation;
+	/**
+	 * Ruta numérica completa de la designación, ya normalizada ("3-1-3" para
+	 * "3.1-3", "3.1.3" o "3-1-3"). El linter compara rutas, no apartados:
+	 * sin esto, "artículo 3.1.3" y "artículo 3.1.4" eran el mismo artículo 3.
+	 */
+	readonly path?: string;
+	/** La ruta tal como se escribió en la cita ("3.1.3"), para los mensajes. */
+	readonly pathRaw?: string;
 	readonly norm?: NormCitation;
 	/** Norma a la que pertenece un artículo/disposición citado en otra ley. */
 	readonly linkedNorm?: NormCitation;
@@ -236,6 +245,9 @@ interface ArticleItem {
 	readonly suffix: string | null;
 	readonly start: number;
 	readonly end: number;
+	/** Ruta numérica completa ("3-1-3") y su forma escrita ("3.1.3"). */
+	readonly path?: string;
+	readonly pathRaw?: string;
 }
 
 // "artículo 5" (sin punto) o "art. 5" / "arts. 5"; "artículo. 7" es el final
@@ -265,11 +277,17 @@ function parseArticleNumber(text: string, from: number): ArticleItem | null {
 		: match[4] && !match[2]
 			? normalizeArticleSuffix(match[4])
 			: null;
+	// La ruta completa se lee del texto original, no del match de arriba: el
+	// match corta en el sufijo y deja fuera la cola de la ruta
+	// ("3 bis.1-2"). Si no hay ruta, se usa el número solo.
+	const body = parseDesignationBody(text.slice(start));
 	return {
 		number: Number(match[1]),
 		suffix,
 		start,
 		end: start + match[0].length,
+		path: body?.path ?? String(Number(match[1])),
+		pathRaw: body?.raw ?? match[1]!,
 	};
 }
 
@@ -311,6 +329,8 @@ function parseArticleList(
 						suffix: null,
 						start: item.start,
 						end: last.end,
+						path: String(n),
+						pathRaw: String(n),
 					});
 				}
 			} else {
@@ -357,6 +377,8 @@ function extractArticleCitations(
 					number: item.number,
 					suffix: item.suffix,
 				},
+				path: item.path,
+				pathRaw: item.pathRaw,
 			});
 		}
 		// `exec` con /g avanza aunque el cuerpo no lo haga; forzamos avance si

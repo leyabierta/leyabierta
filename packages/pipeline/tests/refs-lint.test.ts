@@ -981,3 +981,116 @@ describe("bloques caducados (fecha_caducidad)", () => {
 		expect(duplicates).toHaveLength(0);
 	});
 });
+
+describe("numeración jerárquica de los códigos", () => {
+	// Los códigos catalanes y valencianos numeran "1.1-3" en el encabezado y
+	// "artículo 1.1.3" en el texto. La lectura de siempre (los puntos son
+	// apartados) convertía cada cita en un "artículo 1" inexistente.
+	test("una cita a 1.1.3 casa con el bloque «Artículo 1.1-3»", () => {
+		const findings = lintNorm(
+			makeNorm([
+				{
+					id: "a113",
+					title: "Artículo 1.1-3. Régimen presupuestario.",
+					text: "Artículo 1.1-3. Régimen presupuestario. 1. Los ingresos…",
+				},
+				{
+					id: "a825",
+					title: "Artículo 8.2-5. Afectación.",
+					text: "Artículo 8.2-5. Afectación. De conformidad con el artículo 1.1.3, los ingresos…",
+				},
+			]),
+			{ index: emptyIndex },
+		);
+		expect(findings).toHaveLength(0);
+	});
+
+	test("el encabezado interior del propio bloque no se denuncia", () => {
+		const findings = lintNorm(
+			makeNorm([
+				{
+					id: "a313",
+					title: "Artículo 3.1-3. Exención.",
+					// El BOE repite el encabezado dentro del bloque, con puntos
+					// donde el título lleva guion.
+					text: "Artículo 3.1.3 Exención. 1. Los sujetos pasivos…",
+				},
+			]),
+			{ index: emptyIndex },
+		);
+		expect(findings).toHaveLength(0);
+	});
+
+	test("una cita al nivel padre vale si existen sus subartículos", () => {
+		const findings = lintNorm(
+			makeNorm([
+				{
+					id: "a1311",
+					title: "Artículo 13.1-1. Hecho imponible.",
+					text: "",
+				},
+				{
+					id: "a1321",
+					title: "Artículo 13.2-1. Sujeto pasivo.",
+					text: "",
+				},
+				{
+					id: "a14",
+					title: "Artículo 14. Exenciones.",
+					text: "Artículo 14. Se aplica lo dispuesto en el artículo 13.",
+				},
+			]),
+			{ index: emptyIndex },
+		);
+		expect(findings).toHaveLength(0);
+	});
+
+	test("28.1.1 y 28.1.4 no son la misma numeración repetida", () => {
+		const findings = lintNorm(
+			makeNorm([
+				{ id: "a2811", title: "Artículo 28.1.1 Sujeto pasivo.", text: "" },
+				{ id: "a2812", title: "Artículo 28.1.2 Base imponible.", text: "" },
+				{ id: "a2813", title: "Artículo 28.1.3 Tipo.", text: "" },
+				{ id: "a2814", title: "Artículo 28.1.4 Cuota.", text: "" },
+			]),
+			{ index: emptyIndex },
+		);
+		expect(findings.filter((f) => f.kind === "duplicate")).toHaveLength(0);
+	});
+
+	test("la numeración repetida real sigue saliendo", () => {
+		const findings = lintNorm(
+			makeNorm([
+				{ id: "a3511", title: "Artículo 35.1-1. Hecho imponible.", text: "" },
+				{
+					id: "a3511b",
+					title: "Artículo 35.1-1 [sic]. Hecho imponible.",
+					text: "",
+				},
+			]),
+			{ index: emptyIndex },
+		);
+		const duplicates = findings.filter((f) => f.kind === "duplicate");
+		expect(duplicates).toHaveLength(1);
+		expect(duplicates[0]).toMatchObject({
+			citation: "artículo 35.1-1",
+			target: "a:35-1-1",
+		});
+	});
+
+	test("un bloque que agrupa subrutas no cuenta como un artículo más", () => {
+		const findings = lintNorm(
+			makeNorm([
+				{
+					id: "grupo",
+					title: "Artículos 3 bis.2-1 a 3 bis.2-8",
+					text: "",
+				},
+				{ id: "a321", title: "Artículo 3 bis.2-1. Hecho imponible.", text: "" },
+				{ id: "a322", title: "Artículo 3 bis.2-2. Sujeto pasivo.", text: "" },
+			]),
+			{ index: emptyIndex },
+		);
+		expect(findings.filter((f) => f.kind === "duplicate")).toHaveLength(0);
+	});
+});

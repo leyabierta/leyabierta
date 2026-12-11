@@ -246,6 +246,20 @@ describe("worker /leyes/<id>/texto/", () => {
 		expect(res.headers.get("cache-control")).toContain("s-maxage=86400");
 	});
 
+	test("`?cita=` no se guarda en la caché del edge", async () => {
+		stubApi(200, REGION, metaHeaders);
+		const res = await get(
+			"/leyes/BOE-A-1889-4763/texto/?cita=art%C3%ADculo%201.1.3",
+		);
+		expect(res.status).toBe(200);
+		// La frase viene de la URL: una entrada de caché por valor dejaría a
+		// cualquiera llenar el edge.
+		expect(res.headers.get("cache-control")).toBe("private, no-store");
+		expect(await res.text()).toContain(
+			'<h1 class="law-title">Código Civil</h1>',
+		);
+	});
+
 	test("HEAD returns the same headers and no body", async () => {
 		stubApi(200, REGION, metaHeaders);
 		const res = await get("/leyes/BOE-A-1889-4763/texto/", { method: "HEAD" });

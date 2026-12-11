@@ -186,6 +186,8 @@ export async function buildIndexFromCache(
 			status: asString(metadata?.status, "vigente"),
 			jurisdiction: jurisdictionOf(metadata, id),
 			designations: new Set(summary.byKey.keys()),
+			designationPaths: summary.articlePaths,
+			designationPathKeys: summary.articlePathKeys,
 			articleRanges: summary.articleRanges,
 			articleDesignations: summary.articleCount,
 			disposicionDesignations: summary.disposicionCount,
