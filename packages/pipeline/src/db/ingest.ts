@@ -31,6 +31,13 @@ interface CachedNorm {
 		blockType: string;
 		title: string;
 		position: number;
+		/**
+		 * Fecha ISO de caducidad (BOE `fecha_caducidad`), o `null`/ausente.
+		 * Un bloque caducado conserva su texto para la historia, pero no
+		 * pertenece a las tablas de texto vigente (`blocks`, `versions`,
+		 * `reform_blocks`): ahí duplicaría el artículo que lo reemplazó.
+		 */
+		expiresAt?: string | null;
 		versions: Array<{
 			date: string;
 			sourceId: string;
@@ -112,6 +119,7 @@ export function normalizeArticle(
 	const blockType = (article.blockType ?? article.block_type ?? "") as string;
 	const title = (article.title ?? "") as string;
 	const position = (article.position ?? index) as number;
+	const expiresAt = (article.expiresAt ?? null) as string | null;
 	const versions = (article.versions ??
 		[]) as CachedNorm["articles"][number]["versions"];
 
@@ -121,7 +129,15 @@ export function normalizeArticle(
 		currentText = versions.at(-1)?.text ?? "";
 	}
 
-	return { blockId, blockType, title, position, versions, currentText };
+	return {
+		blockId,
+		blockType,
+		title,
+		position,
+		expiresAt,
+		versions,
+		currentText,
+	};
 }
 
 /**
@@ -307,6 +323,24 @@ export async function ingestJsonDir(
 		VALUES ($normId, $reformDate, $reformSourceId, $blockId)
 	`);
 
+	// Caducado blocks are dropped from the current-text tables. The DELETE is not
+	// redundant with skipping the INSERT: a re-ingest cannot remove rows a
+	// previous run wrote (INSERT OR REPLACE only touches the ids it is given),
+	// so without this a norm ingested before the parser learned `fecha_caducidad`
+	// would keep its ghost article forever.
+	const deleteReformBlock = db.prepare(/* sql */ `
+		DELETE FROM reform_blocks
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+	const deleteVersion = db.prepare(/* sql */ `
+		DELETE FROM versions
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+	const deleteBlock = db.prepare(/* sql */ `
+		DELETE FROM blocks
+		WHERE norm_id = $normId AND block_id = $blockId
+	`);
+
 	// Process in batches — data insertion only, FTS rebuilt at end
 	const totalBatches = Math.ceil(totalFiles / batchSize);
 	const ingestedIds: string[] = [];
@@ -381,7 +415,28 @@ export async function ingestJsonDir(
 					result.normsInserted++;
 					ingestedIds.push(metadata.id);
 
+					const expiredIds = new Set(
+						articles
+							.filter((article) => article.expiresAt)
+							.map((article) => article.blockId),
+					);
+
 					for (const article of articles) {
+						// Caducado: el BOE lo conserva para no perder el texto anterior,
+						// pero no está vigente (p. ej. el artículo que una reforma
+						// renumeró). Guardarlo como bloque duplicaría la numeración y
+						// lo devolvería en búsquedas y resúmenes.
+						if (article.expiresAt) {
+							const params = {
+								$normId: metadata.id,
+								$blockId: article.blockId,
+							};
+							deleteReformBlock.run(params);
+							deleteVersion.run(params);
+							deleteBlock.run(params);
+							continue;
+						}
+
 						insertBlock.run({
 							$normId: metadata.id,
 							$blockId: article.blockId,
@@ -431,6 +486,9 @@ export async function ingestJsonDir(
 						result.reformsInserted++;
 
 						for (const blockId of reform.affectedBlocks) {
+							// Un bloque caducado ya no existe en `blocks`: enlazarlo
+							// dejaría una fila huérfana en reform_blocks.
+							if (expiredIds.has(blockId)) continue;
 							insertReformBlock.run({
 								$normId: metadata.id,
 								$reformDate: reform.date,

@@ -6,6 +6,7 @@
 
 import yaml from "js-yaml";
 import type { Block, NormAnalisis, NormMetadata, Reform } from "../models.ts";
+import { isBlockLiveAt } from "../models.ts";
 import { analisisToFrontmatter } from "./analisis.ts";
 import { extractJurisdiction } from "./slug.ts";
 
@@ -46,8 +47,12 @@ export function renderFrontmatter(
 		data.pdf = metadata.pdfUrl;
 	}
 
-	// Article count (blocks of type "precepto" are articles)
-	data.articulos = blocks.filter((b) => b.type === "precepto").length;
+	// Article count (blocks of type "precepto" are articles). Caducado blocks
+	// are excluded: the count describes the text at `versionDate`, and an
+	// article the BOE renumbered is not two articles.
+	data.articulos = blocks.filter(
+		(b) => b.type === "precepto" && isBlockLiveAt(b, versionDate),
+	).length;
 
 	// Reform timeline
 	if (reforms.length > 0) {

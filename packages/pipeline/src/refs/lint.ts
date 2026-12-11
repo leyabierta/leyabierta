@@ -354,7 +354,7 @@ function checkExternalDesignation(
 		basis: "structural",
 		citation: citation.raw,
 		target: `${linked.shortTitle}#${key}`,
-		message: `La referencia a «${designationLabel(designation)}» no encuentra ese bloque en «${target.shortTitle}».`,
+		message: `«${designationLabel(designation)}» no aparece en «${target.shortTitle}».`,
 		offset: citation.start,
 		context: contextWindow(block.text, citation.start, citation.end),
 	});
@@ -575,7 +575,9 @@ export function lintNorm(
 			if (ids.length < 2) continue;
 			// Un hallazgo por designación, no uno por bloque repetido: un
 			// texto con 85 "artículo 1" es un problema, no 84. Se ancla en
-			// la primera repetición y el mensaje enumera todos los bloques.
+			// la primera repetición y el mensaje dice cuántos bloques la usan,
+			// sin enumerar ids internos: el lector de la web no puede hacer
+			// nada con «a1-13» y el id ya viaja en `blockId` para quien depura.
 			const blockId = ids[1]!;
 			const designation = summary.own.get(blockId)!;
 			findings.push({
@@ -586,7 +588,7 @@ export function lintNorm(
 				basis: "structural",
 				citation: designationLabel(designation),
 				target: key,
-				message: `La designación «${designationLabel(designation)}» se repite en ${ids.length} bloques del mismo instrumento (${ids.join(", ")}).`,
+				message: `«${designationLabel(designation)}» aparece ${ids.length} veces en el texto.`,
 				offset: 0,
 				context: designationLabel(designation),
 			});
@@ -758,7 +760,7 @@ export function lintNorm(
 					basis: "structural",
 					citation: citation.raw,
 					target: key,
-					message: `La referencia a «${designationLabel(designation)}» no encuentra ese bloque en la norma actual.`,
+					message: `«${designationLabel(designation)}» no aparece en esta ley.`,
 					offset: citation.start,
 					context: contextWindow(block.text, citation.start, citation.end),
 				});
@@ -827,7 +829,7 @@ function lintNormCitation(
 			basis: "mechanical",
 			citation: citation.raw,
 			target: cited.shortTitle,
-			message: `«${cited.shortTitle}» no está en el corpus; la referencia no se puede verificar.`,
+			message: `«${cited.shortTitle}» no está entre las leyes que analizamos; no podemos comprobar la cita.`,
 			offset: citation.start,
 			context: contextWindow(block.text, citation.start, citation.end),
 		});

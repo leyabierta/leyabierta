@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	buildNormIndex,
+	cachedToLintable,
 	type LintableNorm,
 	lintNorm,
 } from "../src/refs/index.ts";
@@ -932,5 +933,51 @@ describe("referencias a otras normas", () => {
 		);
 
 		expect(findings).toHaveLength(0);
+	});
+});
+
+describe("bloques caducados (fecha_caducidad)", () => {
+	// Regression test for BOE-A-2003-1813: the BOE keeps the pre-renumbering
+	// articulado in the XML marked with `fecha_caducidad`. Linting it as
+	// current produced 18 "numeración repetida" findings (artículos 18–35)
+	// that no reader can see on the BOE.
+	const file = {
+		metadata: {
+			id: "BOE-A-2003-1813",
+			title:
+				"Ley 11/2002, de 12 de diciembre, de Colegios y de Consejos de Colegios Profesionales de Extremadura",
+			shortTitle: "Ley 11/2002",
+			status: "vigente",
+			country: "es",
+			department: "Comunidad Autónoma de Extremadura",
+			source: "https://www.boe.es/eli/es-ex/l/2002/12/12/11",
+		},
+		articles: [
+			{
+				blockId: "a1-13",
+				blockType: "precepto",
+				title: "Artículo 18",
+				currentText: "Artículo 18. De la elaboración.",
+			},
+			{
+				blockId: "a1-10",
+				blockType: "precepto",
+				title: "Artículo 18",
+				currentText:
+					"Artículo 18. Del ejercicio de las profesiones colegiadas.",
+				expiresAt: "2020-11-23",
+			},
+		],
+	};
+
+	test("un bloque caducado no llega al linter", () => {
+		const norm = cachedToLintable(file)!;
+		expect(norm.blocks.map((b) => b.id)).toEqual(["a1-13"]);
+	});
+
+	test("la numeración repetida desaparece cuando el bloque caducó", () => {
+		const norm = cachedToLintable(file)!;
+		const duplicates = lintNorm(norm).filter((f) => f.kind === "duplicate");
+		expect(duplicates).toHaveLength(0);
 	});
 });

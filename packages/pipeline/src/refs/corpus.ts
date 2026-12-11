@@ -53,6 +53,8 @@ interface CachedArticle {
 	blockType?: unknown;
 	title?: unknown;
 	currentText?: unknown;
+	/** Fecha ISO de caducidad del bloque (`fecha_caducidad` del BOE). */
+	expiresAt?: unknown;
 }
 
 export interface CachedNormFile {
@@ -62,6 +64,18 @@ export interface CachedNormFile {
 
 function asString(value: unknown, fallback = ""): string {
 	return typeof value === "string" ? value : fallback;
+}
+
+/**
+ * Un bloque caducado no forma parte del texto vigente: el BOE lo conserva
+ * solo para no perder el texto anterior (p. ej. el artículo que una reforma
+ * renumeró). Si se lintea como vigente, el linter denuncia una numeración
+ * repetida que el lector nunca ve en el BOE, y si se cuenta como
+ * designación existente, una cita a ese artículo deja de detectarse como
+ * rota.
+ */
+function isExpired(article: CachedArticle): boolean {
+	return asString(article.expiresAt) !== "";
 }
 
 /**
@@ -106,6 +120,7 @@ export function cachedToLintable(raw: CachedNormFile): LintableNorm | null {
 	for (const article of articles) {
 		const blockId = asString(article.blockId);
 		if (!blockId) continue;
+		if (isExpired(article)) continue;
 		const blockType = asString(article.blockType);
 		const text = NON_LEGISLATIVE_TYPES.has(blockType)
 			? ""
@@ -156,6 +171,7 @@ export async function buildIndexFromCache(
 		const articles = Array.isArray(raw.articles) ? raw.articles : [];
 		const summary: DesignationSummary = summarizeDesignations(
 			articles
+				.filter((article) => !isExpired(article))
 				.map((article) => ({
 					id: asString(article.blockId),
 					title: asString(article.title),

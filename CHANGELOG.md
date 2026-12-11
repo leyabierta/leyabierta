@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Bloques caducados: artículos duplicados y hallazgos fantasma
+
+- **El lector del BOE ya no importa los bloques `fecha_caducidad` como vigentes.** El XML consolidado conserva, además del texto en vigor, los bloques que dejaron de estarlo al renumerarse el articulado. El parser los descartaba sin mirar el atributo, así que una ley reformada podía llevar dos «artículo 18»: el viejo (por ejemplo, «Del ejercicio de las profesiones colegiadas») y el nuevo. Afectaba a 66 leyes y 154 hallazgos de «numeración repetida» — BOE-A-2003-1813 mostraba 18 solo en esa ley — que el lector no podía comprobar en el BOE porque allí el bloque antiguo no se muestra.
+- **El bloque caducado sigue en el modelo (`expiresAt`), pero no en el texto vigente:** el render lo incluye solo antes de su fecha de caducidad (la historia de 2002–2020 no se pierde), el recuento de artículos del frontmatter no lo cuenta, el linter no lo lintea ni lo usa como designación existente (una cita a ese artículo vuelve a detectarse como rota) y `ingest` borra sus filas de `blocks`/`versions`/`reform_blocks` en la base.
+- **Tarjetas de hallazgo comprensibles:** cada tarjeta explica en una frase qué significa el hallazgo y qué supone, y enlaza el artículo al BOE (o al texto completo cuando `BUILD_TEXT_PAGES` está activo) incluso sin página de texto propia, que era el caso de producción: antes el bloque se quedaba sin enlace y el mensaje hablaba de `a1-13` y `a1-10`. Los mensajes del linter pasan a lenguaje ciudadano («El «artículo 384» no aparece en la «Ley 30/1992»») y las etiquetas «Norma derogada citada» / «Norma fuera del corpus» pasan a «Ley derogada citada» / «Ley no analizada».
+- **Reparación del corpus ya escrito:** `scripts/ad-hoc/reparse-texts.ts --all --apply` re-fetches cada ley con el parser nuevo y commitea solo las que cambian de texto; después, `ingest`, `refs --db`, embeddings y resúmenes de artículo.
+
 ## [0.5.0.0] - 2026-04-28
 
 ### Cuantización int8 del índice vectorial
