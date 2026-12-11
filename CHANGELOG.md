@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### El build de la web, en paralelo
+
+- **12.439 páginas se renderizan en 4 hilos** (`experimental.parallelPrerender`). `astro build --timings` (nuevo en 7.4, ahora activado en el build de CI) puso la cifra sobre la mesa: de los 58 s del build, 48 s eran renderizado de páginas y el bundling era ruido, todo en un solo hilo. En local, con una llamada a la API por página, el build pasa de 5m18s a 1m08s.
+- **Antes había que quitar del camino un fallo nuestro:** `getStaticPaths()` metía en los `props` de cada path un `Set` con los 12.419 identificadores (`allIds`) y el índice completo de títulos cortos (`lawLinks`). En serie es una referencia compartida; en paralelo los props viajan a un hilo de trabajo y el build moría con `JS heap out of memory` — 3.000 leyes construían, 12.419 no. Ahora se construyen una vez por proceso en `lib/law-index.ts` y la salida es idéntica.
+- **Astro 7.1.1 → 7.5.0** (`@astrojs/react` 6.0.6). No se pasó por 7.4.14, el último que admitía la cuarentena de 3 días: rompe todas las páginas que renderizan el `<script>` de `Base.astro` (`Cannot find the built path for /src/layouts/Base.astro?astro&type=script`). `experimental.incrementalBuild` se descarta: el build ya son ~1 minuto, los datos vienen de los manifiestos de la API (el `cacheKey` tendría que hashear el manifiesto) y `deploy.yml` arranca con el content store frío a propósito, después de que una caché obsoleta publicara 12.000 fichas sin materias.
+
 ### Texto completo de cada ley, sin ficheros estáticos
 
 - **`/leyes/<id>/texto/` vuelve, para las 12.419 leyes.** Es el texto consolidado del BOE con el resumen en lenguaje sencillo de cada artículo al lado, y no es una página estática por ley: el Worker pide a la API el fragmento ya renderizado (`GET /v1/laws/:id/texto`, en Bun, hasta 8 MB para el código más grande) y lo inserta en una única plantilla estática (`/leyes/texto/`) **en streaming**, cabecera + cuerpo + pie, sin concatenar el texto. Así el despliegue sigue en ~12.500 ficheros en vez de ~25.000, que es lo que el tope de 20.000 assets del plan gratuito de Workers impedía (#183). El renderizador (Markdown → HTML, anclas `articulo-N`, inserción de resúmenes) se comparte desde `packages/shared` con las páginas de ley, así que los enlaces caen en el mismo ancla.
