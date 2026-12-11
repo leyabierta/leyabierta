@@ -2,16 +2,16 @@ import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 
 export default defineConfig({
-	// Renders static pages on worker threads instead of one at a time. Page
-	// rendering was 48 s of our 58 s build (astro build --timings), and it was
-	// single-threaded. The flag used to kill the build with "Worker terminated
-	// due to reaching memory limit: JS heap out of memory" — 3k laws built,
-	// 12.4k did not — because every path carried the whole corpus in its props
-	// (allIds, lawLinks). Those now live in a memoized module (src/lib/
-	// law-index.ts) and the full 12.4k-law build passes. workers: 4 is explicit
-	// so CI and local runs stay comparable; each worker renders up to
-	// build.concurrency pages at once.
-	experimental: { parallelPrerender: { workers: 4 } },
+	// NOT enabled: experimental.parallelPrerender. Measured 2026-12-11 on the CI
+	// runner, 12,507 law pages, astro build wall time: main/7.1.1 58.18 s, 7.5.0
+	// with parallelPrerender workers:4 ~59 s. No gain — on four cores the render
+	// phase is not CPU-starved, and each worker re-loads the ~100 MB article
+	// summaries manifest, which eats what the extra threads win. It also costs
+	// the two diagnostics this PR adds: workers interleave stdout, so the
+	// progress counter in build-with-progress.sh undercounts (7,774 of 12,507)
+	// and the --timings table never reaches the log. It does help local builds,
+	// which are network-bound (one API call per page when no manifest is
+	// present): 5m18s -> 1m08s. Re-test for local dev, not for CI.
 	integrations: [react()],
 	site: "https://leyabierta.es",
 	vite: {
