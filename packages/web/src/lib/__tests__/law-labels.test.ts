@@ -50,4 +50,10 @@ describe("lawTextPath", () => {
 			"/leyes/BOE-A-1978-31229/texto/#articulo-14",
 		);
 	});
+
+	test("encodes the id, like boeUrl does", () => {
+		expect(lawTextPath("BOE A/2024 1")).toBe(
+			"/leyes/BOE%20A%2F2024%201/texto/",
+		);
+	});
 });

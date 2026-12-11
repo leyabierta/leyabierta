@@ -10,8 +10,9 @@
  * per-law page lived behind `BUILD_TEXT_PAGES` instead of shipping.
  *
  * Rules for editing:
- * - Keep `<div id="texto-content">` with a LEAF placeholder: the Worker finds
- *   the end of the container with the first `</div>` after it.
+ * - Keep `<div id="texto-content">` where the region goes: the Worker finds the
+ *   end of that container with a depth-aware scan (nested elements inside the
+ *   placeholder are fine), so it can be the only wrapper of the region.
  * - Every style is `is:global` and prefixed with `#texto-content`: the region's
  *   markup arrives from the API, not from this file, so Astro scoping cannot
  *   reach it. The prefix (not bare class names) keeps `.toc`, `.btn-outline`

@@ -117,6 +117,33 @@ describe("renderLawTextPage", () => {
 		);
 	});
 
+	it("escapes a raw rank/status fallback instead of emitting it", () => {
+		const out = renderLawTextPage({
+			id: ID,
+			titulo: TITULO,
+			rango: '<script>alert("rango")</script>',
+			estado: '<img src=x onerror="estado">',
+			markdown: MARKDOWN,
+			pairs: [],
+		});
+		expect(out.html).not.toContain("<script>");
+		expect(out.html).not.toContain("<img");
+		expect(out.html).toContain("&lt;script&gt;");
+	});
+
+	it("percent-encodes the law id in the links back to the summary", () => {
+		const out = renderLawTextPage({
+			id: "BOE A/2024 1",
+			titulo: TITULO,
+			rango: "ley_organica",
+			estado: "vigente",
+			markdown: MARKDOWN,
+			pairs: [],
+		});
+		const href = 'href="/leyes/BOE%20A%2F2024%201/"';
+		expect(out.html.split(href).length - 1).toBe(3);
+	});
+
 	it("returns the SEO values the Worker puts in the head", () => {
 		const out = render(PAIRS);
 		expect(out.ogTitle).toBe(`Texto completo — ${TITULO}`);

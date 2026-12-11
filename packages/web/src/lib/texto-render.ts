@@ -72,13 +72,38 @@ export function textoCanonicalPath(id: string): string {
  * when the marker is gone (shell markup changed) — the caller must then serve
  * the plain noindex shell rather than a half-spliced page.
  */
+/**
+ * End of the `#texto-content` container: the matching `</div>`, counting
+ * nested `<div>`s. `from` is right after the marker, i.e. still inside the
+ * container's own opening tag, so that tag is not counted and depth 0 is the
+ * container itself. Avoids the trap of taking the first `</div>` — which a
+ * nested element inside the placeholder would turn into a truncated page.
+ */
+function findContainerClose(html: string, from: number): number {
+	let depth = 0;
+	let i = from;
+	for (;;) {
+		const open = html.indexOf("<div", i);
+		const close = html.indexOf("</div>", i);
+		if (close === -1) return -1;
+		if (open !== -1 && open < close) {
+			depth++;
+			i = open + 4;
+			continue;
+		}
+		if (depth === 0) return close;
+		depth--;
+		i = close + 6;
+	}
+}
+
 export function splitTextoShell(
 	shellHtml: string,
 ): { head: string; tail: string } | null {
 	const marker = shellHtml.indexOf(TEXTO_CONTENT_MARKER);
 	if (marker === -1) return null;
 	const contentStart = marker + TEXTO_CONTENT_MARKER.length;
-	const close = shellHtml.indexOf("</div>", contentStart);
+	const close = findContainerClose(shellHtml, contentStart);
 	if (close === -1) return null;
 	return {
 		head: shellHtml.slice(0, contentStart),

@@ -89,18 +89,22 @@ export function renderLawTextPage(input: LawTextPageInput): LawTextPageOutput {
 	const summaryCount = pairs.filter(([, s]) => s).length;
 	const boe = boeUrl(id);
 	const title = escapeHtml(titulo);
+	// `id` is the URL parameter, already matched against a real law by the route;
+	// it goes into hrefs percent-encoded and into text escaped, like every other
+	// value that reaches this markup.
+	const lawPath = `/leyes/${encodeURIComponent(id)}/`;
 
-	const html = `<a href="/leyes/${id}/" class="back-link">&larr; Resumen de la ley</a>
+	const html = `<a href="${lawPath}" class="back-link">&larr; Resumen de la ley</a>
 
 <div class="law-header">
-	<div class="law-kicker">Texto completo · ${RANK_LABELS[rango] ?? rango} · ${STATUS_LABELS[estado] ?? estado}</div>
+	<div class="law-kicker">Texto completo · ${escapeHtml(RANK_LABELS[rango] ?? rango)} · ${escapeHtml(STATUS_LABELS[estado] ?? estado)}</div>
 	<h1 class="law-title">${title}</h1>
 </div>
 
 <div class="text-intro">
 	<p>Texto consolidado tal como lo publica el BOE, que es la versión oficial.${summaryCount > 0 ? ` Junto a los artículos que lo tienen verás un resumen en lenguaje sencillo, generado con IA, que no es asesoramiento jurídico (<a href="/sobre/#resumenes-ia">cómo se hacen</a>).` : ""}</p>
 	<div class="text-intro-actions">
-		<a href="/leyes/${id}/" class="btn-primary">Ver el resumen de la ley</a>
+		<a href="${lawPath}" class="btn-primary">Ver el resumen de la ley</a>
 		<a href="${boe}" target="_blank" rel="noopener" class="btn-outline">Ver en el BOE</a>
 	</div>
 </div>
@@ -115,7 +119,7 @@ export function renderLawTextPage(input: LawTextPageInput): LawTextPageOutput {
 
 <p class="text-footer">
 	Fuente: Agencia Estatal BOE (<a href="${boe}" target="_blank" rel="noopener">texto oficial</a>).
-	<a href="/leyes/${id}/">Volver al resumen de la ley</a>.
+	<a href="${lawPath}">Volver al resumen de la ley</a>.
 </p>`;
 
 	return {

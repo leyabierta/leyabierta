@@ -72,5 +72,5 @@ export function boeUrl(id: string, blockId?: string | null): string {
  * consultation aid (`noindex, follow`, see robots.txt) — never a sitemap entry.
  */
 export function lawTextPath(id: string, anchor?: string | null): string {
-	return `/leyes/${id}/texto/${anchor ? `#${anchor}` : ""}`;
+	return `/leyes/${encodeURIComponent(id)}/texto/${anchor ? `#${anchor}` : ""}`;
 }

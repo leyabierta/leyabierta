@@ -391,6 +391,10 @@ export function lawRoutes(
 					});
 					set.headers["content-type"] = "text/html; charset=utf-8";
 					set.headers["cache-control"] = "public, max-age=300";
+					// The region is not a page (no <html>, no <head>), so it must never be
+					// indexed on its own if someone calls this endpoint directly instead of
+					// through the Worker (which wraps it and also sends its own header).
+					set.headers["x-robots-tag"] = "noindex";
 					// The region is wrapped by the web Worker, which writes the <head>.
 					// HTTP headers are ASCII, and these values are Spanish titles with
 					// accents (and any quotes the law title carries), so they travel

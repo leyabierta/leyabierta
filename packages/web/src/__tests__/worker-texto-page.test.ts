@@ -111,6 +111,20 @@ describe("splitTextoShell", () => {
 	test("a changed shell is null, so the caller serves it untouched", () => {
 		expect(splitTextoShell("<html><body>hola</body></html>")).toBeNull();
 	});
+
+	test("a nested element inside the container does not cut it short", () => {
+		const nested = SHELL.replace(
+			'<p class="texto-placeholder">Cargando…</p>',
+			'<div class="texto-placeholder"><p>Cargando…</p></div>',
+		);
+		expect(nested).not.toBe(SHELL);
+		const parts = splitTextoShell(nested);
+		expect(parts).not.toBeNull();
+		// The head is the shell up to the container's opening tag; the tail starts
+		// at the CONTAINER's close, so a nested `</div>` no longer ends up in it.
+		expect(parts!.head.endsWith('<div id="texto-content">')).toBe(true);
+		expect(parts!.tail).toBe("</div></body></html>");
+	});
 });
 
 describe("injectTextoMeta", () => {
