@@ -83,8 +83,21 @@ async function verify() {
 		const normId = file.replace(".json", "");
 		const ourData = await Bun.file(`${DATA_DIR}/${file}`).json();
 
+		// Caducado blocks (`expiresAt`) are not part of the current text: the
+		// BOE keeps the pre-renumbering articulado in the XML, so counting them
+		// inflates our article count and makes every renumbered law fail the
+		// comparison forever. They are not compared either: their text belongs
+		// to a block id the other side may not even have.
+		const ourArticles = (
+			ourData.articles as Array<{
+				blockId: string;
+				currentText: string;
+				expiresAt?: string | null;
+			}>
+		).filter((article) => !article.expiresAt);
+
 		// Fetch law with ALL articles for text comparison
-		const articleCount = ourData.articles.length;
+		const articleCount = ourArticles.length;
 		const theirLaw = (await fetchLegalize(
 			`/laws/${normId}?include_articles=true&articles_limit=${articleCount}`,
 		)) as LegalizeLaw | null;
@@ -158,7 +171,7 @@ async function verify() {
 			);
 
 			let textIssuesForNorm = 0;
-			for (const ourArt of ourData.articles) {
+			for (const ourArt of ourArticles) {
 				const theirArt = theirByBlockId.get(ourArt.blockId);
 				if (!theirArt) continue;
 

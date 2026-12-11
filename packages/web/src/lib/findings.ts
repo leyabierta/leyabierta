@@ -33,7 +33,7 @@ export const FINDING_KIND_META: Record<string, FindingKindMeta> = {
 	duplicate: {
 		label: "Numeración repetida",
 		description:
-			"Dos partes del texto llevan el mismo número de artículo. Pasa cuando una ley conserva el artículo antiguo junto al que lo reemplaza; conviene comprobar cuál está vigente.",
+			"El BOE numera dos partes del texto con el mismo número de artículo. Conviene comprobar cuál de las dos está vigente.",
 		tone: "warning",
 		structural: true,
 	},

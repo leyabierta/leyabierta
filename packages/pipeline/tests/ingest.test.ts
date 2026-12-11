@@ -345,6 +345,18 @@ describe("ingestJsonDir", () => {
 		await ingestJsonDir(db, tempDir);
 		expect(db.query("SELECT * FROM blocks").all()).toHaveLength(2);
 
+		// The ghost article had an AI summary written before we knew it was
+		// caducado (the cron treated it as a live article). `blocks` is
+		// referenced by `citizen_article_summaries`: deleting the block without
+		// its summary raises FOREIGN KEY and aborts the whole norm, which is
+		// the case this test must catch. Foreign keys are off by default in
+		// SQLite; the real database turns them on in `openDatabase`.
+		db.exec("PRAGMA foreign_keys = ON");
+		db.query(
+			`INSERT INTO citizen_article_summaries (norm_id, block_id, summary)
+			 VALUES ('BOE-A-2024-1234', 'art-2', 'Resumen del artículo fantasma.')`,
+		).run();
+
 		// 2. Re-ingest the corrected JSON (the caducado block is flagged).
 		await writeFile(
 			file,
@@ -371,6 +383,13 @@ describe("ingestJsonDir", () => {
 			.query<{ block_id: string }, []>("SELECT block_id FROM reform_blocks")
 			.all();
 		expect(linked.map((r) => r.block_id)).toEqual(["art-1"]);
+
+		const summaries = db
+			.query<{ block_id: string }, []>(
+				"SELECT block_id FROM citizen_article_summaries",
+			)
+			.all();
+		expect(summaries.map((s) => s.block_id)).toEqual([]);
 	});
 
 	test("handles empty articles array", async () => {

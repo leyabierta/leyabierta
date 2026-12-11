@@ -127,6 +127,25 @@ describe("renderFrontmatter", () => {
 		expect(result).toContain("articulos: 2\n");
 	});
 
+	test("does not count a caducado block as an article", () => {
+		const blocks: Block[] = [
+			{ id: "a1-13", type: "precepto", title: "Artículo 18", versions: [] },
+			{
+				id: "a1-10",
+				type: "precepto",
+				title: "Artículo 18",
+				versions: [],
+				// Renumerado por la reforma de 2020: el BOE lo conserva, no
+				// está vigente. Contarlo daría 3 artículos donde hay 2.
+				expiresAt: "2020-11-23",
+			},
+		];
+		const result = render({}, "2024-01-01", [], blocks);
+		expect(result).toContain("articulos: 1\n");
+		const before = render({}, "2020-11-22", [], blocks);
+		expect(before).toContain("articulos: 2\n");
+	});
+
 	test("includes reformas array", () => {
 		const reforms: Reform[] = [
 			{ date: "1978-12-29", normId: "BOE-A-1978-31229", affectedBlockIds: [] },

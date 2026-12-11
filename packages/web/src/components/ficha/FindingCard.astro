@@ -14,15 +14,20 @@ import {
 	splitContext,
 } from "../../lib/findings.ts";
 import { headingAnchor } from "../../lib/law-text.ts";
+import { boeUrl } from "../../lib/law-labels.ts";
 import type { BuildFinding } from "../../lib/manifest.ts";
 
 interface Props {
 	finding: BuildFinding;
-	/** Id de la ley, para enlazar el bloque al BOE cuando no hay página de texto. */
+	/** Id de la ley, para el enlace de respaldo al BOE (ver `textBase`). */
 	normId?: string | null;
 	/** Id del ancla de la tarjeta (`hallazgo-3`). */
 	anchorId: string;
-	/** Base de la página de texto, o null si no se genera. */
+	/**
+	 * Base de la página de texto (`/leyes/<id>/texto/`, que se renderiza en cada
+	 * petición: todas las leyes la tienen). Opcional porque es un componente
+	 * suelto: si no se pasa, la tarjeta cae al BOE.
+	 */
 	textBase?: string | null;
 	/** Título corto de norma citada → id de la ley, cuando no es ambiguo. */
 	lawLinks?: ReadonlyMap<string, string>;
@@ -53,17 +58,16 @@ const linkedNormId = external
 const blockAnchor = finding.block_title
 	? headingAnchor(finding.block_title)
 	: null;
-// Con página de texto propia, el bloque se abre ahí (lleva su contexto). Sin
-// ella (BUILD_TEXT_PAGES apagado, el caso de producción), el único sitio donde
-// el lector puede comprobar el hallazgo es el BOE: sin este enlace la tarjeta
-// describe algo que no puede consultar.
+// La página de texto propia (`/leyes/<id>/texto/`, renderizada en cada petición
+// por la API detrás del Worker) es la primera opción: el bloque se abre allí,
+// con su contexto. El respaldo al BOE solo entra si quien monta la tarjeta no
+// pasa `textBase` (la prop es opcional): sin enlace, la tarjeta describiría algo
+// que el lector no puede consultar.
 const textHref =
 	textBase && finding.block_title
 		? `${textBase}${blockAnchor ? `#${blockAnchor}` : ""}`
 		: null;
-const boeHref = normId
-	? `https://www.boe.es/buscar/act.php?id=${normId}${finding.block_id ? `#${finding.block_id}` : ""}`
-	: null;
+const boeHref = normId ? boeUrl(normId, finding.block_id) : null;
 const blockHref = textHref ?? boeHref;
 const blockHrefLabel = textHref
 	? `Ver «${finding.block_title}» en el texto completo`
