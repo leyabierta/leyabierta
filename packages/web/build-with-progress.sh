@@ -174,11 +174,11 @@ if [ "$BUILD_STATUS" != "0" ]; then
 fi
 
 ELAPSED=$(( $(date +%s) - START ))
-# Count from dist, not from the log: with experimental.parallelPrerender the
-# workers write to the same stdout, lines interleave and the progress counter
-# above only sees a fraction of them (it reported 7,774 of 12,536 on CI). One
-# html file per page, so this is the accurate number. Falls back to the counter
-# when dist is unreadable.
+# Count from dist, not from the log: the progress counter above only parses
+# lines that match, and it silently undercounts when astro's output interleaves
+# (with prerender workers on it reported 7,774 of 12,536). One html file per
+# page, so this is the accurate number. Falls back to the counter if dist is
+# unreadable.
 BUILT=$(find dist -name '*.html' -type f 2>/dev/null | wc -l | tr -d ' ')
 echo "[build] Done: ${BUILT:-$COUNT} pages in ${ELAPSED}s"
 

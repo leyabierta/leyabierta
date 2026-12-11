@@ -2,22 +2,24 @@ import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 
 export default defineConfig({
-	// Renders static pages on worker threads. Rendering is 83% of the build and
-	// ran on one thread; measured locally with both build manifests present (the
-	// CI regime — no per-page API calls), 12,447 pages:
+	// NOT enabled: experimental.parallelPrerender. It works — but not on CI, which
+	// is the only machine whose build time we care about. Measured 2026-12-11,
+	// 12.5k law pages, astro reported total:
 	//
-	//   sequential (main, build.concurrency 4)   40.68 s   render 28.81 s
-	//   workers 4 x build.concurrency 4          14.29 s   render  9.65 s
-	//   workers 4 x build.concurrency 1          22.53 s   render 14.79 s
+	//   GitHub runner   sequential (concurrency 4)   52 s   <- ships
+	//   GitHub runner   workers 4 x concurrency 4    59 s
+	//   GitHub runner   workers 4 x concurrency 1    63 s
+	//   16-core Mac     sequential (concurrency 4) 40.7 s
+	//   16-core Mac     workers 4 x concurrency 4  14.3 s   <- 2.8x, real
+	//   16-core Mac     workers 4 x concurrency 1  22.5 s
 	//
-	// CI is different: the first attempt there (workers 4 x concurrency 4, i.e.
-	// 16 pages in flight on a 4-vCPU runner) came out ~59 s against 52 s
-	// sequential. That is oversubscription — each worker also re-runs the page
-	// module's top-level work (the lastmod state loads once per worker). Hence
-	// concurrency 1 below: 4 pages in flight, one per worker, the same total
-	// parallelism the sequential build had. If CI still shows no gain, the runner
-	// cannot give this build more than one core and the flag should go.
-	experimental: { parallelPrerender: { workers: 4 } },
+	// The runner's direction is unambiguous and gets worse as oversubscription is
+	// removed, so it is not contention: that machine gives this build about one
+	// core of real throughput, and threads only add the per-worker startup (the
+	// page module's top-level work runs in every worker: both manifests and the
+	// lastmod state). It also costs the --timings report, which interleaved
+	// worker output keeps out of the CI log. Keep it for local builds if you like
+	// the 2.8x; do not re-test it on CI expecting a win.
 	integrations: [react()],
 	site: "https://leyabierta.es",
 	vite: {
@@ -39,8 +41,6 @@ export default defineConfig({
 	output: "static",
 	trailingSlash: "always",
 	build: {
-		// One page per worker under parallelPrerender (see above); 4 x 4 = 16 in
-		// flight was what oversubscribed the 4-vCPU CI runner.
-		concurrency: 1,
+		concurrency: 4,
 	},
 });
