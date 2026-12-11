@@ -427,12 +427,18 @@ export function extractReforms(blocks: readonly Block[]): Reform[] {
 				date: version.publishedAt,
 				normId: version.normId,
 				affectedBlockIds: blocks
-					.filter((b) =>
-						b.versions.some(
-							(v) =>
-								v.publishedAt === version.publishedAt &&
-								v.normId === version.normId,
-						),
+					.filter(
+						(b) =>
+							// Un bloque caducado ya no está en el texto: su id no
+							// pertenece a la lista de bloques que la reforma toca
+							// (el ingest lo descarta igual, pero así el JSON dice lo
+							// mismo que la base y que el render).
+							!b.expiresAt &&
+							b.versions.some(
+								(v) =>
+									v.publishedAt === version.publishedAt &&
+									v.normId === version.normId,
+							),
 					)
 					.map((b) => b.id),
 			});

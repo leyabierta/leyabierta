@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { jsonToNorm } from "../src/transform/json-cache.ts";
 import { renderNormAtDate } from "../src/transform/markdown.ts";
+import { extractReforms } from "../src/transform/xml-parser.ts";
 
 /** Minimal cache file: one live block and the block it replaced. */
 function makeRaw() {
@@ -59,6 +60,16 @@ describe("jsonToNorm", () => {
 			"2021-06-01",
 		);
 		expect(norm.blocks.find((b) => b.id === "a1-2")?.expiresAt).toBeUndefined();
+	});
+
+	test("a reform does not list the blocks it retired", () => {
+		const reforms = extractReforms(jsonToNorm(makeRaw()).blocks);
+		const r2021 = reforms.find((r) => r.date === "2021-06-01");
+		expect(r2021?.affectedBlockIds).toEqual(["a1-2"]);
+		// `a1` caducó: tampoco aparece en la reforma que lo introdujo, porque el
+		// id ya no existe en el texto. Es lo mismo que hace la base al ingerir.
+		const r2020 = reforms.find((r) => r.date === "2020-01-01");
+		expect(r2020?.affectedBlockIds).toEqual([]);
 	});
 
 	test("the caducado block is rendered before its date and not after", () => {

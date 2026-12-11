@@ -511,6 +511,12 @@ export async function ingestJsonDir(
 					// versiones y enlaces de reforma), en el orden que exigen las
 					// claves foráneas. Cubre también un bloque que desaparece por
 					// cualquier otra razón, no solo la caducidad.
+					//
+					// No toca `embeddings`: esa tabla no tiene clave foránea a
+					// `blocks`, así que los vectores de un bloque retirado sobreviven
+					// a esta limpieza y la pata vectorial del RAG puede seguir
+					// devolviéndolos hasta que el operador corra
+					// `sync-embeddings.ts --remove-only`.
 					const liveIds = new Set(
 						articles
 							.filter((article) => !article.expiresAt)
