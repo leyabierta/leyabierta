@@ -133,6 +133,7 @@ START=$(date +%s)
 # comments inside the substitution: bash 3.2 misparses them.)
 COUNT=0
 BUILD_STATUS=""
+PAGES_BUILT=""
 while IFS= read -r line; do
   if [[ "$line" == __ASTRO_BUILD_EXIT__=* ]]; then
     BUILD_STATUS="${line#__ASTRO_BUILD_EXIT__=}"
@@ -150,6 +151,12 @@ while IFS= read -r line; do
         echo "[build] $COUNT/$TOTAL ($PCT%)"
       fi
     fi
+  elif echo "$line" | grep -q 'page(s) built in'; then
+    # Astro's own totals, printed by the main process after every page. This is
+    # the authoritative count; the per-page lines above only feed the progress
+    # bar and miss entries whenever astro's output interleaves.
+    PAGES_BUILT=$(echo "$line" | sed -E 's/.*[^0-9]([0-9,]+) page\(s\) built.*/\1/' | tr -d ',')
+    echo "$line"
   elif echo "$line" | grep -q '^\[api\]'; then
     # Show API errors but don't count as pages
     echo "$line"
@@ -174,12 +181,15 @@ if [ "$BUILD_STATUS" != "0" ]; then
 fi
 
 ELAPSED=$(( $(date +%s) - START ))
-# Count from dist, not from the log: the progress counter above only parses
-# lines that match, and it silently undercounts when astro's output interleaves
-# (with prerender workers on it reported 7,774 of 12,536). One html file per
-# page, so this is the accurate number. Falls back to the counter if dist is
-# unreadable.
-BUILT=$(find dist -name '*.html' -type f 2>/dev/null | wc -l | tr -d ' ')
+# Report astro's own count. The per-page progress counter is best-effort: it
+# parses log lines and silently undercounts when astro's output interleaves
+# (with prerender workers on it reported 7,774 of 12,536). Fall back to the html
+# files in dist — 7 fewer than the page total, since /feed.xml, /lastmod.json,
+# the sitemaps and /llms.txt are routes too — and then to the counter.
+BUILT="$PAGES_BUILT"
+if [ -z "$BUILT" ]; then
+  BUILT=$(find dist -name '*.html' -type f 2>/dev/null | wc -l | tr -d ' ')
+fi
 echo "[build] Done: ${BUILT:-$COUNT} pages in ${ELAPSED}s"
 
 # Workers Free caps a deploy at 20,000 static assets: fail here, clearly,
