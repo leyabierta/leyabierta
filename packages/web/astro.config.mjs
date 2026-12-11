@@ -2,16 +2,24 @@ import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 
 export default defineConfig({
-	// NOT enabled: experimental.parallelPrerender. Measured 2026-12-11 on the CI
-	// runner, 12,507 law pages, astro build wall time: main/7.1.1 58.18 s, 7.5.0
-	// with parallelPrerender workers:4 ~59 s. No gain — on four cores the render
-	// phase is not CPU-starved, and each worker re-loads the ~100 MB article
-	// summaries manifest, which eats what the extra threads win. It also costs
-	// the two diagnostics this PR adds: workers interleave stdout, so the
-	// progress counter in build-with-progress.sh undercounts (7,774 of 12,507)
-	// and the --timings table never reaches the log. It does help local builds,
-	// which are network-bound (one API call per page when no manifest is
-	// present): 5m18s -> 1m08s. Re-test for local dev, not for CI.
+	// NOT enabled: experimental.parallelPrerender. It works — but not on CI, which
+	// is the only machine whose build time we care about. Measured 2026-12-11,
+	// 12.5k law pages, astro reported total:
+	//
+	//   GitHub runner   sequential (concurrency 4)   52 s   <- ships
+	//   GitHub runner   workers 4 x concurrency 4    59 s
+	//   GitHub runner   workers 4 x concurrency 1    63 s
+	//   16-core Mac     sequential (concurrency 4) 40.7 s
+	//   16-core Mac     workers 4 x concurrency 4  14.3 s   <- 2.8x, real
+	//   16-core Mac     workers 4 x concurrency 1  22.5 s
+	//
+	// The runner's direction is unambiguous and gets worse as oversubscription is
+	// removed, so it is not contention: that machine gives this build about one
+	// core of real throughput, and threads only add the per-worker startup (the
+	// page module's top-level work runs in every worker: both manifests and the
+	// lastmod state). It also costs the --timings report, which interleaved
+	// worker output keeps out of the CI log. Keep it for local builds if you like
+	// the 2.8x; do not re-test it on CI expecting a win.
 	integrations: [react()],
 	site: "https://leyabierta.es",
 	vite: {
