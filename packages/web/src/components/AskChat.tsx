@@ -18,10 +18,10 @@ import { config } from "../config/env";
 import { track } from "../lib/analytics";
 import {
 	type Citation,
+	citationHref,
 	renderMarkdownWithCitations,
 	TextWithCitations,
 } from "../lib/citations";
-import { boeUrl } from "../lib/law-labels";
 
 // ── Lottie (lazy-loaded to avoid blocking first paint, ~30KB) ──
 const DotLottieReact = lazy(async () => {
@@ -1306,7 +1306,7 @@ export default function AskChat() {
 																	className={`ask-citation-card${c.verified === false ? " ask-citation-approx" : ""}`}
 																>
 																	<a
-																		href={boeUrl(c.normId, c.blockId)}
+																		href={citationHref(c).href}
 																		target="_blank"
 																		rel="noopener noreferrer"
 																		className="ask-citation-link"

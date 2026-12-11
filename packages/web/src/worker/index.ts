@@ -3,17 +3,25 @@
 //
 // Astro builds `output: "static"` with NO adapter — every page (the ~12k law
 // pages included) is a prebuilt file served via the `ASSETS` binding. This
-// Worker's only job is to intercept /cambios/reforma/* requests that carry
-// `?id&date`, fetch the reform data from the API, render the diff content
-// server-side (src/lib/reform-render.ts — pure TS, safe to run in workerd),
-// and splice it into the static shell page (src/pages/cambios/reforma/index.astro)
-// before returning it. Everything else falls straight through to `ASSETS`.
+// Worker intercepts the two routes that cannot be prebuilt:
+//
+//  - `/cambios/reforma/*` with `?id&date`: fetches the reform from the API,
+//    renders the diff server-side (src/lib/reform-render.ts) and splices it
+//    into the static shell page (src/pages/cambios/reforma/index.astro).
+//  - `/leyes/<id>/texto/`: the full consolidated text of a law. Also rendered
+//    at request time (src/lib/texto-render.ts), because one static page per law
+//    is ~12.4k extra files and the Workers Free plan caps a deploy at 20,000
+//    assets — the reason the feature spent a year switched off. The legal text
+//    is never concatenated here: head + upstream body + tail are streamed, so
+//    the biggest law in the corpus (6.4 MB) costs no CPU time.
+//
+// Everything else falls straight through to `ASSETS`.
 //
 // This exists because the @astrojs/cloudflare adapter's workerd prerenderer
 // cannot do `fs` reads at render time, so it could only build 81/12k law
 // pages when tried — this decoupled design keeps the static build 100% file
 // based (fast, complete) while still giving crawlers real SSR content on the
-// one route that needs it for SEO.
+// routes that need it for SEO.
 
 import { boeUrl } from "../lib/law-labels.ts";
 import {
@@ -30,6 +38,16 @@ import {
 	renderReformContent,
 	renderUnifiedDiffHtml,
 } from "../lib/reform-render.ts";
+import {
+	injectTextoMeta,
+	parseTextoPath,
+	renderTextoFailureRegion,
+	splitTextoShell,
+	streamTextoHtml,
+	TEXTO_SHELL_PATH,
+	textoCanonicalPath,
+	textoMetaFromHeaders,
+} from "../lib/texto-render.ts";
 
 export interface Env {
 	ASSETS: Fetcher;
@@ -58,7 +76,8 @@ export function prefersMarkdown(request: Request): boolean {
 }
 
 /** Extracts a norm id from a law page path (`/leyes/<id>/` or its full-text
- *  page `/leyes/<id>/texto/`, when BUILD_TEXT_PAGES builds it), or null. */
+ *  page `/leyes/<id>/texto/`), or null. Both forms have a Markdown
+ *  representation, so `Accept: text/markdown` works on either. */
 export function lawIdFromPath(pathname: string): string | null {
 	const m = pathname.match(/^\/leyes\/([^/]+)(?:\/texto)?\/?$/);
 	return m ? safeDecode(m[1]!) : null;
@@ -75,17 +94,20 @@ function safeDecode(s: string): string | null {
 }
 
 /**
- * The law page used to hold the full text in a "Texto" tab. We no longer host
- * the full text (see BUILD_TEXT_PAGES in lib/law-labels.ts): old `?tab=texto`
- * links go to the official consolidated text on the BOE. Hash anchors like
- * `#articulo-14` never reach the server; the law page forwards those
- * client-side. Returns the target URL, or null.
+ * The law page used to hold the full text in a "Texto" tab. Old `?tab=texto`
+ * links now go to our own full-text page, which has been served at request
+ * time since the Workers-asset problem was solved (see lib/texto-render.ts).
+ * Hash anchors like `#articulo-14` never reach the server; the law page
+ * forwards those client-side. Returns the target URL, or null.
+ *
+ * Still a 302, not a 301: browsers cache a 301 forever, and this target has
+ * already changed once (BOE → our page).
  */
 export function legacyTextTabRedirect(url: URL): string | null {
 	if (url.searchParams.get("tab") !== "texto") return null;
 	const m = url.pathname.match(/^\/leyes\/([^/]+)\/?$/);
 	const id = m ? safeDecode(m[1]!) : null;
-	return id ? boeUrl(id) : null;
+	return id ? textoCanonicalPath(id) : null;
 }
 
 function markdownBody(body: string, status = 200): Response {
@@ -544,6 +566,107 @@ async function renderReformResponse(
 	});
 }
 
+/**
+ * `/leyes/<id>/texto/` — the full consolidated text of a law.
+ *
+ * There is no static file for it: this fetches the static shell
+ * (`/leyes/texto/`, the site chrome + CSS + TOC scripts) and the region HTML
+ * the API renders (law text with each article's AI summary baked in), splices
+ * them and returns the result. See lib/texto-render.ts for why, and for why the
+ * splice streams instead of building one string.
+ *
+ * Failure behaviour, deliberately none of it a dead end:
+ * - shell marker gone (someone edited the shell) → fall through to ASSETS (404)
+ * - unknown norm id (API 404) → the site's 404 page
+ * - API down/5xx → 200 with a short region that links to the law page and to
+ *   the official BOE text, `no-store` so the outage isn't cached for a day
+ */
+async function renderTextoResponse(
+	request: Request,
+	env: Env,
+	url: URL,
+	id: string,
+): Promise<Response> {
+	const shellUrl = new URL(TEXTO_SHELL_PATH, url).toString();
+	const shellRes = await env.ASSETS.fetch(shellUrl);
+	const parts = shellRes.ok ? splitTextoShell(await shellRes.text()) : null;
+	// No shell, or its `#texto-content` marker changed: let ASSETS answer.
+	if (!parts) return env.ASSETS.fetch(request);
+
+	const apiBase = env.PUBLIC_API_URL || DEFAULT_API_BASE;
+	const headers: HeadersInit = env.API_BYPASS_KEY
+		? { "x-api-key": env.API_BYPASS_KEY }
+		: {};
+
+	let upstream: Response | null = null;
+	try {
+		upstream = await fetch(
+			`${apiBase}/v1/laws/${encodeURIComponent(id)}/texto`,
+			{ headers, signal: AbortSignal.timeout(20000) },
+		);
+	} catch {
+		upstream = null;
+	}
+
+	// Unknown norm id: the site's 404 page, not a text page.
+	if (upstream?.status === 404) return env.ASSETS.fetch(request);
+
+	if (!upstream?.ok || !upstream.body) {
+		// The API is down, restarting or deploying. Serve the page anyway: the
+		// reader gets the law's context and the official text in one click, and
+		// nothing is cached, so the next visitor retries.
+		const head = injectTextoMeta(parts.head, {
+			seoTitle: null,
+			ogTitle: null,
+			description: null,
+			canonicalPath: textoCanonicalPath(id),
+		});
+		return new Response(
+			`${head}${renderTextoFailureRegion(id, boeUrl(id))}${parts.tail}`,
+			{
+				status: 200,
+				headers: {
+					"content-type": "text/html; charset=utf-8",
+					"cache-control": "no-store",
+					"x-texto-degraded": "1",
+				},
+			},
+		);
+	}
+
+	const responseHeaders = {
+		"content-type": "text/html; charset=utf-8",
+		// The BOE republishes a consolidated text on working-day mornings and the
+		// deploy that follows purges the zone cache (deploy.yml), so a day at the
+		// edge is safe: a reform surfaces with the same day's deploy.
+		"cache-control": "public, s-maxage=86400, stale-while-revalidate=604800",
+		// Intentionally not indexable: the text is the BOE's, our own content is
+		// indexed on /leyes/<id>/. The shell's meta says the same; this header
+		// also covers a crawler that only looks at headers.
+		"x-robots-tag": "noindex, follow",
+	};
+
+	// HEAD: same headers, no body — and cancel the upstream stream instead of
+	// leaving the API pushing 6 MB into nothing.
+	if (request.method === "HEAD") {
+		try {
+			await upstream.body.cancel();
+		} catch {
+			// nothing to do: the response is already complete
+		}
+		return new Response(null, { status: 200, headers: responseHeaders });
+	}
+
+	const head = injectTextoMeta(
+		parts.head,
+		textoMetaFromHeaders(upstream.headers, id),
+	);
+	return new Response(streamTextoHtml(head, upstream.body, parts.tail), {
+		status: 200,
+		headers: responseHeaders,
+	});
+}
+
 export default {
 	async fetch(
 		request: Request,
@@ -572,10 +695,22 @@ export default {
 			if (md) return md;
 		}
 
-		// 302, not 301: the full text may come back to our own /texto/ pages
-		// (BUILD_TEXT_PAGES), and browsers cache a 301 to the BOE for good.
+		// Old `?tab=texto` links: our own full-text page now exists.
+		// 302, not 301: browsers cache a 301 to a target for good, and this one
+		// has already changed once (BOE → our page).
+		// Absolute, not a bare path: `Response.redirect()` runs the value through
+		// `new URL()` with no base, so workerd throws on a relative target (Bun
+		// accepts it, which is why the test passed while production answered 500).
 		const textTab = legacyTextTabRedirect(url);
-		if (textTab) return Response.redirect(textTab, 302);
+		if (textTab)
+			return Response.redirect(new URL(textTab, url).toString(), 302);
+
+		// Full text of a law: no static file, rendered at request time from the
+		// shell + the API's region HTML (lib/texto-render.ts).
+		const textoId = parseTextoPath(url.pathname);
+		if (textoId && (request.method === "GET" || request.method === "HEAD")) {
+			return renderTextoResponse(request, env, url, textoId);
+		}
 
 		if (url.pathname.startsWith(REFORM_PATH_PREFIX)) {
 			const result = await renderReformResponse(env, url);

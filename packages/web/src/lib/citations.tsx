@@ -7,7 +7,7 @@
 
 import MarkdownIt from "markdown-it";
 import type { ReactNode } from "react";
-import { boeUrl } from "./law-labels";
+import { boeUrl, lawTextPath } from "./law-labels";
 
 const md = new MarkdownIt({ html: false, breaks: true, linkify: false });
 
@@ -54,6 +54,26 @@ export function buildCitationMap(
 		map.get(c.normId)!.set(c.articleTitle.toLowerCase(), c);
 	}
 	return map;
+}
+
+/**
+ * Where a cited article links to.
+ *
+ * Our own full-text page (`/leyes/<id>/texto/`, rendered at request time by the
+ * API behind the Worker) when the API sent the article's anchor on it: that
+ * `anchor` is built with `buildArticleAnchor`, the same rule as `articleAnchor`
+ * in shared/law-text.ts, and the ids of the text page are exactly those. The
+ * BOE fallback (`#<blockId>`) stays for citations whose anchor could not be
+ * derived from the article title.
+ */
+export function citationHref(citation: Citation): {
+	href: string;
+	external: boolean;
+} {
+	const anchor = citation.anchor?.trim();
+	return anchor
+		? { href: lawTextPath(citation.normId, anchor), external: false }
+		: { href: boeUrl(citation.normId, citation.blockId), external: true };
 }
 
 /**
@@ -110,37 +130,40 @@ function renderTextWithCitations(
 			[...(citationByArticle?.values() ?? [])][0];
 
 		if (citation) {
+			const link = citationHref(citation);
 			parts.push(
 				<span
 					key={`${keyPrefix}-cite-${matchIdx}`}
 					className="ask-cite-wrapper"
 				>
 					<a
-						href={boeUrl(normId, citation.blockId)}
-						target="_blank"
-						rel="noopener noreferrer"
+						href={link.href}
+						target={link.external ? "_blank" : undefined}
+						rel={link.external ? "noopener noreferrer" : undefined}
 						className={`ask-cite-link${citation.verified === false ? " ask-cite-approx" : ""}`}
 						title={
 							citation.verified === false ? "Referencia aproximada" : undefined
 						}
 					>
 						{articleRef}
-						<svg
-							className="ask-cite-icon"
-							width="12"
-							height="12"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="2.5"
-							strokeLinecap="round"
-							strokeLinejoin="round"
-							aria-hidden="true"
-						>
-							<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-							<polyline points="15 3 21 3 21 9" />
-							<line x1="10" y1="14" x2="21" y2="3" />
-						</svg>
+						{link.external && (
+							<svg
+								className="ask-cite-icon"
+								width="12"
+								height="12"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2.5"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+								<polyline points="15 3 21 3 21 9" />
+								<line x1="10" y1="14" x2="21" y2="3" />
+							</svg>
+						)}
 					</a>
 					<span className="ask-cite-tooltip" role="tooltip">
 						<span className="ask-cite-tooltip-norm">
@@ -154,7 +177,9 @@ function renderTextWithCitations(
 								{citation.citizenSummary}
 							</span>
 						)}
-						<span className="ask-cite-tooltip-action">Ver en el BOE ↗</span>
+						<span className="ask-cite-tooltip-action">
+							{link.external ? "Ver en el BOE ↗" : "Leer el artículo completo"}
+						</span>
 					</span>
 				</span>,
 			);
