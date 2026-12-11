@@ -702,7 +702,8 @@ export default {
 		// `new URL()` with no base, so workerd throws on a relative target (Bun
 		// accepts it, which is why the test passed while production answered 500).
 		const textTab = legacyTextTabRedirect(url);
-		if (textTab) return Response.redirect(new URL(textTab, url).toString(), 302);
+		if (textTab)
+			return Response.redirect(new URL(textTab, url).toString(), 302);
 
 		// Full text of a law: no static file, rendered at request time from the
 		// shell + the API's region HTML (lib/texto-render.ts).
