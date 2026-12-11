@@ -32,8 +32,10 @@ COUNT=$(find "$DIST" -type f \
 if [ "$COUNT" -gt "$LIMIT" ]; then
   echo "[assets] ERROR: $DIST has $COUNT static files; the limit is $LIMIT." >&2
   echo "[assets] Cloudflare Workers Free rejects deploys with more than 20,000 static assets," >&2
-  echo "[assets] so this build would not deploy. Find what added files (e.g. a new page per law;" >&2
-  echo "[assets] /leyes/[id]/texto/ is behind BUILD_TEXT_PAGES for this reason) and cut it back." >&2
+  echo "[assets] so this build would not deploy. Find what added files (a page per law was
+" >&2
+  echo "[assets] what did it — /leyes/[id]/texto/ is rendered at request time for this reason)" >&2
+  echo "[assets] and cut it back." >&2
   exit 1
 fi
 

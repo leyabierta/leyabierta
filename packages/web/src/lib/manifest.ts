@@ -65,8 +65,13 @@ export interface ReformSummary {
  * One article in the article-summaries manifest: `[heading, summary, blockId]`.
  * `blockId` is the BOE block id (= anchor on the BOE page); it is optional
  * because manifests from an API older than that field only carry two entries.
+ *
+ * The type itself lives in packages/shared next to the matcher that consumes
+ * it (the API renders the text page from the same pairs).
  */
-export type ArticleSummaryPair = [string, string, string?];
+export type { ArticleSummaryPair } from "../../../shared/src/article-summaries.ts";
+
+import type { ArticleSummaryPair } from "../../../shared/src/article-summaries.ts";
 
 /**
  * Per-norm article summaries: `normId → ArticleSummaryPair[]`.

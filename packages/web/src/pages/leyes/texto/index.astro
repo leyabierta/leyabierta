@@ -1,0 +1,332 @@
+---
+/**
+ * Shell of `/leyes/<id>/texto/` — the full text of a law.
+ *
+ * This page is never served as-is at a law's URL: the Cloudflare Worker
+ * (src/worker/index.ts → renderTextoResponse) fetches this file, splices the
+ * region the API renders into `#texto-content`, rewrites the head for that law
+ * and serves it at `/leyes/<law-id>/texto/`. One static file instead of ~12.4k
+ * (Workers Free caps a deploy at 20,000 assets), which is why the old
+ * per-law page lived behind `BUILD_TEXT_PAGES` instead of shipping.
+ *
+ * Rules for editing:
+ * - Keep `<div id="texto-content">` where the region goes: the Worker finds the
+ *   end of that container with a depth-aware scan (nested elements inside the
+ *   placeholder are fine), so it can be the only wrapper of the region.
+ * - Every style is `is:global` and prefixed with `#texto-content`: the region's
+ *   markup arrives from the API, not from this file, so Astro scoping cannot
+ *   reach it. The prefix (not bare class names) keeps `.toc`, `.btn-outline`
+ *   and friends from leaking into other pages through a shared CSS chunk.
+ * - The region is rendered by packages/api/src/services/law-text-page.ts; its
+ *   markup (back link, law-header, text-intro, texto-layout, text-footer) is
+ *   what these styles target.
+ *
+ * noindex, follow: the text is the BOE's, our own content is indexed on
+ * `/leyes/<id>/`. Excluded from every sitemap and disallowed in robots.txt.
+ */
+import Base from "../../../layouts/Base.astro";
+---
+
+<Base
+	title="Texto completo"
+	description="Texto consolidado de una ley, tal como lo publica el BOE, con un resumen en lenguaje sencillo junto a cada artículo."
+	noindex
+>
+	<style is:global>
+		/* ── Header ── */
+		#texto-content .back-link { font-size: 0.8125rem; color: var(--text-muted); }
+		#texto-content .back-link:hover { color: var(--text-secondary); }
+
+		#texto-content .law-header { margin: 0.75rem 0 0.5rem; }
+		#texto-content .law-kicker {
+			font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+			font-size: 0.6875rem;
+			text-transform: uppercase;
+			letter-spacing: 0.12em;
+			color: var(--text-muted);
+			margin-bottom: 0.375rem;
+		}
+		#texto-content .law-title {
+			font-family: var(--font-serif);
+			font-size: 1.375rem;
+			font-weight: 700;
+			line-height: 1.35;
+			letter-spacing: -0.01em;
+		}
+
+		/* ── Intro box (source + actions) ── */
+		#texto-content .text-intro {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.75rem 1.25rem;
+			padding: 1rem 1.25rem;
+			margin: 1rem 0 1.5rem;
+			background: var(--accent-faint);
+			border: 1px solid var(--border);
+			border-radius: 10px;
+			font-size: 0.875rem;
+			color: var(--text-secondary);
+			line-height: 1.55;
+		}
+		#texto-content .text-intro p { margin: 0; flex: 1 1 22rem; }
+		#texto-content .text-intro-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+		#texto-content .btn-primary,
+		#texto-content .btn-outline {
+			display: inline-flex;
+			align-items: center;
+			gap: 0.375rem;
+			padding: 0.5rem 0.875rem;
+			border-radius: 6px;
+			font-size: 0.8125rem;
+			font-weight: 600;
+			white-space: nowrap;
+		}
+		#texto-content .btn-primary { background: var(--accent); color: #fff; border: 1.5px solid var(--accent); }
+		#texto-content .btn-primary:hover { color: #fff; text-decoration: underline; }
+		#texto-content .btn-outline { background: var(--surface); color: var(--text-secondary); border: 1.5px solid var(--border); }
+		#texto-content .btn-outline:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+
+		/* ── Text layout with TOC ── */
+		#texto-content .texto-layout {
+			display: flex;
+			gap: 0;
+			align-items: flex-start;
+			/* Break out of container to use full viewport width */
+			margin-left: calc(-50vw + 50%);
+			margin-right: calc(-50vw + 50%);
+			padding-left: max(1.25rem, calc(50vw - 36rem));
+			padding-right: max(1.25rem, calc(50vw - 36rem));
+		}
+		#texto-content .texto-layout .law-content { flex: 1; min-width: 0; max-width: 52rem; }
+
+		#texto-content .law-content {
+			font-family: var(--font-serif);
+			line-height: 1.8;
+			font-size: 0.9375rem;
+			overflow-wrap: break-word;
+			word-break: break-word;
+		}
+		#texto-content .law-content h2 { font-size: 1.125rem; font-weight: 700; margin: 2.5rem 0 0.75rem; text-align: center; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text); padding: 0.5rem 0; border-top: 2px solid var(--accent); border-bottom: 1px solid var(--border-light); }
+		#texto-content .law-content h3 { font-size: 1rem; font-weight: 700; color: var(--accent); margin: 2rem 0 0.5rem; font-family: var(--font-sans); text-align: center; text-transform: uppercase; letter-spacing: 0.03em; }
+		#texto-content .law-content h4 { font-size: 0.875rem; font-weight: 600; margin: 1.5rem 0 0.5rem; text-align: center; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.02em; }
+		#texto-content .law-content h5 { font-size: 0.8125rem; font-weight: 600; margin: 1.25rem 0 0.375rem; text-align: center; color: var(--text-muted); font-style: italic; }
+		#texto-content .law-content h6 { font-size: 0.9375rem; font-weight: 700; margin: 1.5rem 0 0.5rem; color: var(--text); padding-bottom: 0.25rem; border-bottom: 1px solid var(--border-light); }
+		#texto-content .law-content p { margin-bottom: 0.75rem; }
+		#texto-content .law-rubric { text-align: center; font-weight: 700; color: var(--text); margin-top: -0.25rem; font-family: var(--font-sans); font-size: 0.875rem; }
+		/* Offset for scroll-to with sticky header */
+		#texto-content .law-content [id] { scroll-margin-top: 4rem; }
+		#texto-content .law-content hr { border: none; border-top: 1px solid var(--border-light); margin: 1.5rem 0 0.75rem; }
+		#texto-content .law-content :target { background: var(--accent-faint); }
+
+		/* ── Plain-language summary next to each article (AI) ──
+		   Warm cream = the system speaking in a human voice (DESIGN.md), set
+		   apart from the legal text it explains, which stays primary. */
+		#texto-content .law-content .article-summary {
+			margin: 0.25rem 0 1rem;
+			padding: 0.625rem 0.875rem;
+			background: var(--tierra-warm);
+			border: 1px solid var(--tierra-deep);
+			border-radius: 10px;
+			font-family: var(--font-sans);
+		}
+		#texto-content .law-content .article-summary-label {
+			margin: 0 0 0.25rem;
+			font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+			font-size: 0.6875rem;
+			text-transform: uppercase;
+			letter-spacing: 0.1em;
+			color: var(--text-muted);
+			line-height: 1.5;
+		}
+		#texto-content .law-content .article-summary-label a { color: var(--text-muted); text-decoration: underline; }
+		#texto-content .law-content .article-summary-label a:hover { color: var(--accent); }
+		#texto-content .law-content .article-summary-text {
+			margin: 0;
+			font-size: 0.875rem;
+			color: var(--text-secondary);
+			line-height: 1.6;
+		}
+
+		/* ── Table of contents ── */
+		#texto-content .toc {
+			position: sticky;
+			top: 4rem;
+			width: 240px;
+			flex-shrink: 0;
+			max-height: calc(100vh - 5rem);
+			overflow-y: auto;
+			font-size: 0.8125rem;
+			margin-right: 1.5rem;
+			padding-right: 1rem;
+			border-right: 1px solid var(--border-light);
+			scrollbar-width: thin;
+			scrollbar-color: var(--border-light) transparent;
+		}
+		#texto-content .toc-header {
+			font-size: 0.6875rem;
+			font-weight: 600;
+			text-transform: uppercase;
+			letter-spacing: 0.05em;
+			color: var(--text-muted);
+			margin-bottom: 0.5rem;
+			padding-bottom: 0.375rem;
+			border-bottom: 1px solid var(--border-light);
+		}
+		#texto-content .toc-list .toc-item {
+			display: block;
+			padding: 0.2rem 0.375rem;
+			color: var(--text-muted);
+			text-decoration: none;
+			border-radius: 3px;
+			line-height: 1.35;
+			margin-bottom: 0.0625rem;
+			transition: color 0.1s, background 0.1s;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		#texto-content .toc-list .toc-item:hover { color: var(--accent); background: var(--accent-faint); text-decoration: none; }
+		#texto-content .toc-list .toc-item.toc-active { color: var(--accent); font-weight: 600; background: var(--accent-bg); }
+		#texto-content .toc-list .toc-level-2 { font-weight: 600; color: var(--text); margin-top: 0.625rem; }
+		#texto-content .toc-list .toc-level-3 { padding-left: 0.625rem; margin-top: 0.375rem; font-weight: 600; color: var(--text-secondary); }
+		#texto-content .toc-list .toc-level-4 { padding-left: 1.125rem; }
+		#texto-content .toc-list .toc-level-5 { padding-left: 1.5rem; }
+		#texto-content .toc-list .toc-level-6 { padding-left: 1.875rem; color: var(--text-muted); }
+
+		#texto-content .text-footer {
+			margin: 2.5rem 0 0;
+			padding-top: 1.25rem;
+			border-top: 1px solid var(--border-light);
+			font-size: 0.875rem;
+			color: var(--text-muted);
+		}
+
+		/* Shown only when the API can't be reached and the Worker serves the
+		   bare shell — never on a normal page load, the region replaces it. */
+		#texto-content .texto-placeholder { color: var(--text-muted); font-size: 0.875rem; }
+
+		@media (max-width: 960px) {
+			#texto-content .texto-layout { margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
+			#texto-content .toc { display: none; }
+		}
+		@media (max-width: 640px) {
+			#texto-content .law-content { font-size: 0.875rem; }
+			#texto-content .text-intro { padding: 0.875rem 1rem; }
+		}
+	</style>
+
+	<div id="texto-content">
+		<p class="texto-placeholder">Cargando el texto completo…</p>
+	</div>
+
+	<!-- Style rubric paragraphs (subtitles after structural headings) -->
+	<script is:inline>
+	(function() {
+		var lawContent = document.querySelector('.law-content');
+		if (!lawContent) return;
+		var headings = lawContent.querySelectorAll('h2, h3, h4');
+		headings.forEach(function(h) {
+			var next = h.nextElementSibling;
+			while (next && next.tagName === 'HR') { next = next.nextElementSibling; }
+			if (!next || next.tagName !== 'P') return;
+			var text = next.textContent.trim();
+			if (text.length > 0 && text.length < 120 && !text.endsWith('.') && !text.includes('. ')) {
+				next.classList.add('law-rubric');
+			}
+		});
+	})();
+	</script>
+
+	<!-- Build table of contents from headings in law content -->
+	<script is:inline>
+	(function() {
+		var tocList = document.getElementById('toc-list');
+		var lawContent = document.querySelector('.law-content');
+		if (!tocList || !lawContent) return;
+
+		var headings = lawContent.querySelectorAll('h2, h3, h4, h5, h6');
+		if (headings.length === 0) {
+			document.getElementById('toc')?.remove();
+			return;
+		}
+
+		var frag = document.createDocumentFragment();
+		var tocHeadings = [];
+		headings.forEach(function(h, i) {
+			if (!h.id) { h.id = 'sec-' + i; }
+			var level = parseInt(h.tagName.charAt(1));
+			var text = h.textContent.replace(/\s+/g, ' ').trim();
+			if (text.length < 2) return;
+
+			// For articles (h5/h6), shorten to just "Art. N"
+			var label = text;
+			if (level >= 5) {
+				var artMatch = text.match(/^Art[ií]culo\s+(\d+[-\d]*)/i);
+				if (artMatch) {
+					label = 'Art. ' + artMatch[1];
+				}
+			}
+
+			tocHeadings.push(h);
+			var link = document.createElement('a');
+			link.href = '#' + h.id;
+			link.className = 'toc-item toc-level-' + level;
+			link.textContent = label;
+			link.title = text;
+			link.addEventListener('click', function(e) {
+				e.preventDefault();
+				var top = h.getBoundingClientRect().top + window.scrollY - 80;
+				window.scrollTo({ top: top, behavior: 'smooth' });
+				history.replaceState(null, '', '#' + h.id);
+			});
+			frag.appendChild(link);
+		});
+
+		if (tocHeadings.length < 2) {
+			document.getElementById('toc')?.remove();
+			return;
+		}
+
+		tocList.appendChild(frag);
+
+		var tocItems = tocList.querySelectorAll('.toc-item');
+		var ticking = false;
+		function updateTocHighlight() {
+			var scrollTop = window.scrollY + 100;
+			var activeIdx = 0;
+			for (var i = 0; i < tocHeadings.length; i++) {
+				if (tocHeadings[i].offsetTop <= scrollTop) {
+					activeIdx = i;
+				} else {
+					break;
+				}
+			}
+			tocItems.forEach(function(item, j) {
+				item.classList.toggle('toc-active', j === activeIdx);
+			});
+			var activeItem = tocItems[activeIdx];
+			if (activeItem) {
+				var tocEl = document.getElementById('toc');
+				if (tocEl) {
+					var itemTop = activeItem.offsetTop - tocEl.offsetTop;
+					var tocScroll = tocEl.scrollTop;
+					var tocHeight = tocEl.clientHeight;
+					if (itemTop < tocScroll + 40 || itemTop > tocScroll + tocHeight - 40) {
+						tocEl.scrollTop = itemTop - tocHeight / 3;
+					}
+				}
+			}
+			ticking = false;
+		}
+		window.addEventListener('scroll', function() {
+			if (!ticking) {
+				requestAnimationFrame(updateTocHighlight);
+				ticking = true;
+			}
+		}, { passive: true });
+		updateTocHighlight();
+	})();
+	</script>
+</Base>

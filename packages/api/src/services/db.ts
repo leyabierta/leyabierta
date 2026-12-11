@@ -42,6 +42,61 @@ function coarseKey(s: string): string {
 		.replace(/[^a-z0-9]/g, "");
 }
 
+/** One `blocks` row with its article summary (`null` when it has none). */
+interface ArticleSummaryRow {
+	block_id: string;
+	title: string;
+	head: string | null;
+	summary: string | null;
+}
+
+/**
+ * The SELECT shared by both article-summary readers (`getArticleSummariesManifest`
+ * for the whole corpus, `getArticleSummariesFor` for one norm). Identical columns
+ * and join on purpose: the two paths must see exactly the same rows, or the
+ * build-time manifest and the request-time text page would disagree about which
+ * articles have a summary.
+ */
+const ARTICLE_SUMMARY_SELECT = `SELECT b.norm_id AS norm_id, b.block_id AS block_id, b.title AS title,
+	        substr(b.current_text, 1, 400) AS head, cas.summary AS summary
+	 FROM blocks b
+	 LEFT JOIN citizen_article_summaries cas
+	   ON cas.norm_id = b.norm_id AND cas.block_id = b.block_id`;
+
+/**
+ * Summary pairs for ONE norm from its rows in document order, keyed by the
+ * article heading as it appears in the legal text (see
+ * `getArticleSummariesManifest` for why). Blocks that share a heading with a
+ * summarized block are emitted as `[heading, ""]` placeholders so the matcher
+ * consumes headings in order instead of stamping one summary on every
+ * "Primera.". Returns `[]` when no block of the norm has a summary.
+ */
+function articleSummaryPairs(
+	rows: ArticleSummaryRow[],
+): Array<[string, string, string]> {
+	const blocks: Array<{ heading: string; summary: string; blockId: string }> =
+		[];
+	for (const row of rows) {
+		const heading = articleHeading(row.head, row.title);
+		if (!heading) continue;
+		blocks.push({
+			heading,
+			summary: row.summary ?? "",
+			blockId: row.block_id,
+		});
+	}
+	const summarizedKeys = new Set(
+		blocks.filter((b) => b.summary).map((b) => coarseKey(b.heading)),
+	);
+	const pairs: Array<[string, string, string]> = [];
+	for (const b of blocks) {
+		if (b.summary || summarizedKeys.has(coarseKey(b.heading))) {
+			pairs.push([b.heading, b.summary, b.blockId]);
+		}
+	}
+	return pairs.some(([, s]) => s) ? pairs : [];
+}
+
 /** Escape LIKE wildcards in user-supplied strings to prevent unintended matching. */
 export function escapeLike(s: string): string {
 	return s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -1781,11 +1836,7 @@ export class DbService {
 				},
 				[]
 			>(
-				`SELECT b.norm_id AS norm_id, b.block_id AS block_id, b.title AS title,
-				        substr(b.current_text, 1, 400) AS head, cas.summary AS summary
-				 FROM blocks b
-				 LEFT JOIN citizen_article_summaries cas
-				   ON cas.norm_id = b.norm_id AND cas.block_id = b.block_id
+				`${ARTICLE_SUMMARY_SELECT}
 				 WHERE b.norm_id IN (
 				   SELECT DISTINCT norm_id FROM citizen_article_summaries WHERE summary != ''
 				 )
@@ -1797,33 +1848,39 @@ export class DbService {
 		let i = 0;
 		while (i < rows.length) {
 			const normId = rows[i]!.norm_id;
-			const blocks: Array<{
-				heading: string;
-				summary: string;
-				blockId: string;
-			}> = [];
+			const normRows: ArticleSummaryRow[] = [];
 			for (; i < rows.length && rows[i]!.norm_id === normId; i++) {
-				const row = rows[i]!;
-				const heading = articleHeading(row.head, row.title);
-				if (!heading) continue;
-				blocks.push({
-					heading,
-					summary: row.summary ?? "",
-					blockId: row.block_id,
-				});
+				normRows.push(rows[i]!);
 			}
-			const summarizedKeys = new Set(
-				blocks.filter((b) => b.summary).map((b) => coarseKey(b.heading)),
-			);
-			const pairs: Array<[string, string, string]> = [];
-			for (const b of blocks) {
-				if (b.summary || summarizedKeys.has(coarseKey(b.heading))) {
-					pairs.push([b.heading, b.summary, b.blockId]);
-				}
-			}
-			if (pairs.some(([, s]) => s)) out[normId] = pairs;
+			const pairs = articleSummaryPairs(normRows);
+			if (pairs.length > 0) out[normId] = pairs;
 		}
 		return out;
+	}
+
+	/**
+	 * Same pairs as `getArticleSummariesManifest()[normId]`, for one norm only.
+	 *
+	 * Used by `GET /v1/laws/:id/texto`, which renders a law's full text at
+	 * request time and needs just its own summaries — reading the whole ~75 MB
+	 * manifest to serve one page is not an option. Both methods build the pairs
+	 * with `articleSummaryPairs`, so they cannot drift apart.
+	 *
+	 * Returns `[]` when the norm has no article summary at all.
+	 */
+	getArticleSummariesFor(normId: string): Array<[string, string, string]> {
+		const rows = this.db
+			.query<
+				{
+					block_id: string;
+					title: string;
+					head: string | null;
+					summary: string | null;
+				},
+				[string]
+			>(`${ARTICLE_SUMMARY_SELECT} WHERE b.norm_id = ? ORDER BY b.position`)
+			.all(normId);
+		return articleSummaryPairs(rows);
 	}
 
 	/**

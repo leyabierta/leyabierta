@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { boeUrl } from "../law-labels.ts";
+import { boeUrl, lawTextPath } from "../law-labels.ts";
 
 describe("boeUrl", () => {
 	test("links to the consolidated text on the BOE", () => {
@@ -26,6 +26,34 @@ describe("boeUrl", () => {
 		);
 		expect(boeUrl("BOE-A-2015-11430", "")).toBe(
 			"https://www.boe.es/buscar/act.php?id=BOE-A-2015-11430",
+		);
+	});
+});
+
+describe("lawTextPath", () => {
+	// The page is rendered at request time by the API behind the Worker, so the
+	// path exists for every law: it never depends on a build flag.
+	test("always points at the law's text page", () => {
+		expect(lawTextPath("BOE-A-1978-31229")).toBe(
+			"/leyes/BOE-A-1978-31229/texto/",
+		);
+		expect(lawTextPath("BOE-A-1978-31229", null)).toBe(
+			"/leyes/BOE-A-1978-31229/texto/",
+		);
+		expect(lawTextPath("BOE-A-1978-31229", "")).toBe(
+			"/leyes/BOE-A-1978-31229/texto/",
+		);
+	});
+
+	test("appends the article anchor the text page renders", () => {
+		expect(lawTextPath("BOE-A-1978-31229", "articulo-14")).toBe(
+			"/leyes/BOE-A-1978-31229/texto/#articulo-14",
+		);
+	});
+
+	test("encodes the id, like boeUrl does", () => {
+		expect(lawTextPath("BOE A/2024 1")).toBe(
+			"/leyes/BOE%20A%2F2024%201/texto/",
 		);
 	});
 });
