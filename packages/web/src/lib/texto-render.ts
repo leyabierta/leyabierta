@@ -38,9 +38,9 @@ export const SITE_URL = "https://leyabierta.es";
 export const TEXTO_SHELL_PATH = "/leyes/texto/";
 
 /**
- * Container in the shell whose inner HTML is replaced. Its placeholder must
- * stay a leaf element (`<p>`): the end of the container is found with the
- * first `</div>` after the marker.
+ * Container in the shell whose inner HTML is replaced. Whatever sits inside it
+ * is a placeholder the Worker discards, and it may nest elements:
+ * `findContainerClose` tracks depth to locate the container's own `</div>`.
  */
 export const TEXTO_CONTENT_MARKER = '<div id="texto-content">';
 
@@ -67,12 +67,6 @@ export function textoCanonicalPath(id: string): string {
 }
 
 /**
- * Split the shell at its content container: `head` ends right after the
- * container's opening tag, `tail` starts at its closing `</div>`. Returns null
- * when the marker is gone (shell markup changed) — the caller must then serve
- * the plain noindex shell rather than a half-spliced page.
- */
-/**
  * End of the `#texto-content` container: the matching `</div>`, counting
  * nested `<div>`s. `from` is right after the marker, i.e. still inside the
  * container's own opening tag, so that tag is not counted and depth 0 is the
@@ -97,6 +91,12 @@ function findContainerClose(html: string, from: number): number {
 	}
 }
 
+/**
+ * Split the shell at its content container: `head` ends right after the
+ * container's opening tag, `tail` starts at its closing `</div>`. Returns null
+ * when the marker is gone (shell markup changed) — the caller must then serve
+ * the plain noindex shell rather than a half-spliced page.
+ */
 export function splitTextoShell(
 	shellHtml: string,
 ): { head: string; tail: string } | null {
