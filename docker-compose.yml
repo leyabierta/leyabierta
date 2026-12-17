@@ -58,7 +58,7 @@ services:
           cpus: "4.0"
 
   watchtower:
-    image: containrrr/watchtower
+    image: ghcr.io/nicholas-fedor/watchtower:1.25.1
     restart: unless-stopped
     logging: *default-logging
     volumes:
@@ -80,9 +80,9 @@ services:
   # Privacy-first analytics. Cookieless, IP hashed with daily rotating salt.
   # AEPD-compliant for analytics without cookie consent.
   # Exposed via Cloudflare Tunnel at analytics.leyabierta.es.
-  # Major version pinned (postgresql-v2) so Watchtower auto-updates only patch+minor.
+  # Major version pinned (v3) so Watchtower auto-updates only patch+minor.
   umami:
-    image: ghcr.io/umami-software/umami:postgresql-v2
+    image: ghcr.io/umami-software/umami:3
     restart: unless-stopped
     logging: *default-logging
     ports:
