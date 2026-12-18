@@ -225,12 +225,13 @@ jobs:
 
       - name: Wait for the server to roll
         run: |
-          # leyabierta-api-deploy.timer on the server polls GHCR every minute.
+          # leyabierta-deploy-api.timer on the server polls GHCR every minute.
           # We only observe /health and gate the job on the SHA matching.
-          for i in $(seq 1 60); do
+          SECONDS=0
+          while [ "$SECONDS" -lt 300 ]; do
             VERSION=$(curl -sf --max-time 5 https://api.leyabierta.es/health | jq -r '.version // empty' 2>/dev/null || echo "")
             if [ "$VERSION" = "${{ github.sha }}" ]; then
-              echo "✅ Server rolled to sha-${{ github.sha }} after ~$((i * 5))s"
+              echo "✅ Server rolled to sha-${{ github.sha }} after ${SECONDS}s"
               exit 0
             fi
             sleep 5
