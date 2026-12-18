@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Servidor: contenedores aislados y sin vías a root
+
+- **GitHub ya no ejecuta nada en el servidor:** la imagen de la API se construye en runners de GitHub y el servidor la descarga solo (`ops/server/`). Desaparecen el runner self-hosted y Watchtower, que tenía `docker.sock`.
+- **Cada contenedor recibe solo lo suyo:** umami y su base de datos dejan de recibir la clave de OpenRouter y el token de push a `leyes`; la base de datos no tiene salida a internet y la API no la alcanza.
+- **Sin capabilities, sin escalada y con la raíz de solo lectura** (umami no, porque reescribe su script al arrancar). El usuario del pipeline usa Docker a través de una lista cerrada de operaciones.
+
 ### Numeración jerárquica de los códigos: anclas, índice y linter
 
 - **`articulo-3-1-3` es el ancla de «Artículo 3.1-3».** Las anclas de artículo se construían capturando solo `\d+(\.\d+)?`, así que el articulado jerárquico de los códigos catalán y valenciano (1.556 títulos en 2 leyes) aterrizaba en el artículo equivocado: 226 de los 1.035 ids jerárquicos del Decreto Legislativo 1/2008 no correspondían a su número y el resto dependía de un contador por posición, hasta el punto de que tres artículos distintos apuntaban a `#articulo-3-1`. La regla vive ahora en `packages/shared/src/article-designation.ts` (ruta numérica completa, sufijos latinos, ancla) y la comparten el renderizador de la página de texto y el `anchor` que usa la API. Los enlaces ya publicados siguen funcionando: cada encabezado expone su id anterior en `data-legacy-anchor` y la página redirige el hash antiguo.

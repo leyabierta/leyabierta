@@ -26,7 +26,7 @@
  *
  * Storage: a small dedicated SQLite file (not the main leyabierta.db).
  *   - Counters survive the several deploys/restarts per day; an in-memory
- *     map would hand everyone a fresh quota on every Watchtower rollout.
+ *     map would hand everyone a fresh quota on every deploy.
  *   - A separate file means the daily pipeline's long write transactions on
  *     leyabierta.db can never make a quota write wait (bun:sqlite is
  *     synchronous: a busy wait would block the whole event loop). The only

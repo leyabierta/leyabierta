@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# The only Docker access the pipeline user has, through sudo. Membership of the
+# docker group would be passwordless root (`docker run -v /:/host`), so this
+# allows exactly what scripts/ needs: run a command inside two containers that
+# are themselves unprivileged, and read the logs of or restart the API.
+set -euo pipefail
+
+deny() { echo "leyabierta-docker: not allowed: $1" >&2; exit 126; }
+
+verb=${1:-}
+shift || true
+case "$verb" in
+	exec)
+		opts=()
+		while [[ "${1:-}" == -* ]]; do
+			case "$1" in
+				-i) opts+=(-i) ;;
+				-e)
+					# By name only: the value comes from the environment.
+					[ "${2:-}" = LEYES_PUSH_TOKEN ] || deny "exec -e"
+					opts+=(-e LEYES_PUSH_TOKEN)
+					shift
+					;;
+				*) deny "exec $1" ;;
+			esac
+			shift
+		done
+		case "${1:-}" in
+			code-api-1 | code-umami-db-1) ;;
+			*) deny "exec in '${1:-}'" ;;
+		esac
+		exec /usr/bin/docker exec "${opts[@]}" "$@"
+		;;
+	logs)
+		opts=()
+		while [ $# -gt 1 ]; do
+			case "$1" in
+				-f) opts+=(-f); shift ;;
+				--since | --tail)
+					[[ "$2" =~ ^[0-9A-Za-z][0-9A-Za-z:.+-]*$ ]] || deny "logs $1"
+					opts+=("$1=$2")
+					shift 2
+					;;
+				*) deny "logs $1" ;;
+			esac
+		done
+		[ "${1:-}" = code-api-1 ] || deny "logs of '${1:-}'"
+		exec /usr/bin/docker logs "${opts[@]}" code-api-1
+		;;
+	restart)
+		[ "$#" -eq 1 ] && [ "$1" = code-api-1 ] || deny "restart $*"
+		exec /usr/bin/docker restart code-api-1
+		;;
+	*) deny "'$verb'" ;;
+esac

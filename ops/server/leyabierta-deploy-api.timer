@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a new Ley Abierta API image every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+Unit=leyabierta-deploy@api.service
+
+[Install]
+WantedBy=timers.target

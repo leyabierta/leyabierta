@@ -165,15 +165,17 @@ jobs:
         run: bun test
 
   # ============================================
-  # API: Build Docker image, push to GHCR,
-  # then deploy locally on self-hosted runner
+  # API: Build Docker image, push to GHCR.
+  # The server pulls it by itself (ops/server/): GitHub has no way to run
+  # anything there, and this public repo must never get a self-hosted runner.
   # ============================================
 
   deploy-api:
     name: Deploy API
     needs: [detect-changes, lint]
     if: needs.detect-changes.outputs.api == 'true'
-    runs-on: [self-hosted, linux, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
       packages: write
@@ -221,21 +223,19 @@ jobs:
           build-args: |
             GIT_SHA=${{ github.sha }}
 
-      - name: Wait for watchtower to roll
+      - name: Wait for the server to roll
         run: |
-          # Watchtower polls every 30s, pulls latest, and recreates the
-          # container. CI does NOT touch docker directly — that used to
-          # race with watchtower and fail with "container name in use".
+          # leyabierta-api-deploy.timer on the server polls GHCR every minute.
           # We only observe /health and gate the job on the SHA matching.
-          for i in $(seq 1 36); do
-            VERSION=$(curl -sf http://localhost:3000/health | jq -r '.version // empty' 2>/dev/null || echo "")
+          for i in $(seq 1 60); do
+            VERSION=$(curl -sf --max-time 5 https://api.leyabierta.es/health | jq -r '.version // empty' 2>/dev/null || echo "")
             if [ "$VERSION" = "${{ github.sha }}" ]; then
-              echo "✅ Watchtower rolled to sha-${{ github.sha }} after $((i * 5))s"
+              echo "✅ Server rolled to sha-${{ github.sha }} after ~$((i * 5))s"
               exit 0
             fi
             sleep 5
           done
-          echo "::error::API did not roll to ${{ github.sha }} within 3 minutes"
+          echo "::error::API did not roll to ${{ github.sha }} within 5 minutes"
           exit 1
 
       - name: Calculate duration

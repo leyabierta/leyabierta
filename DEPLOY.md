@@ -78,6 +78,41 @@ su parte `LEYABIERTA_DISPATCH_TOKEN`, un PAT con permiso para lanzar
 `repository_dispatch` contra `leyabierta/leyabierta` — configurado como secret
 de GitHub Actions, no en el servidor.
 
+## El servidor: quién puede hacer qué
+
+Se asume que cualquier contenedor puede acabar comprometido. Por eso nada que
+venga de fuera puede ejecutar algo en el servidor, y nadie salvo root toca Docker:
+
+- **GitHub no entra en el servidor.** `deploy-api` construye la imagen en un
+  runner de GitHub, la sube a GHCR y espera a que `https://api.leyabierta.es/health`
+  devuelva el SHA nuevo. Este repo es público: no debe volver a tener un runner
+  self-hosted.
+- **El servidor se actualiza solo.** `leyabierta-deploy-api.timer` (cada minuto)
+  y `leyabierta-deploy-umami.timer` (cada día) descargan la imagen y recrean el
+  contenedor si ha cambiado. Sustituyen a Watchtower, que tenía `docker.sock`
+  (equivale a ser root).
+- **El compose de producción es una copia de root** en `/etc/leyabierta/`. Un
+  cambio en `docker-compose.yml` **no se aplica al mergear**.
+- **El usuario del pipeline no está en el grupo `docker`.** Su `docker` pasa por
+  `ops/server/leyabierta-docker`, que solo admite `exec` en la API y en la base
+  de datos de umami, y `logs`/`restart` de la API. Si un script necesita otra
+  cosa, se añade ahí, con su test.
+- **Contenedores:** sin capabilities, `no-new-privileges`, límite de procesos,
+  raíz de solo lectura (umami no: reescribe su script al arrancar), y cada uno
+  recibe solo sus secretos y sus redes.
+
+Para aplicar un cambio de `docker-compose.yml` o de `ops/server/`, como root,
+desde un checkout revisado y fuera de las 08:30–09:30:
+
+```bash
+ops/server/install.sh <usuario-del-pipeline>
+docker compose -p code --project-directory /opt/leyabierta/code \
+  --env-file /opt/leyabierta/code/.env.prod -f /etc/leyabierta/docker-compose.yml \
+  --profile production up -d --no-build
+```
+
+Para ver los despliegues: `journalctl -u 'leyabierta-deploy@*'`.
+
 ## Costes
 
 | Componente | Coste |

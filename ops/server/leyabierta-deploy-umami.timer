@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new umami patch or minor once a day
+
+[Timer]
+OnCalendar=*-*-* 05:30
+Persistent=true
+Unit=leyabierta-deploy@umami.service
+
+[Install]
+WantedBy=timers.target

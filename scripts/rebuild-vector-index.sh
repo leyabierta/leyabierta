@@ -14,7 +14,7 @@
 #     runtime into the f32/re-export OOM path).
 #   - Staleness is judged from the int8 file's own vector count (its size), not
 #     from meta, so a stale/short int8 always forces a rebuild.
-#   - Watchtower is paused across the promote+restart so an image update can't
+#   - The deploy lock is held across the promote+restart so an image update can't
 #     restart the container mid-swap.
 #   - One rotating backup; a free-space precheck; temp files trap-cleaned.
 #
@@ -29,7 +29,7 @@
 set -euo pipefail
 
 CONTAINER="${API_CONTAINER:-code-api-1}"
-WATCHTOWER="${WATCHTOWER_CONTAINER:-code-watchtower-1}"
+DEPLOY_LOCK="${DEPLOY_LOCK:-/run/leyabierta/deploy.lock}" # shared with ops/server/leyabierta-deploy
 # Quantizer lives in the image. TODO: promote out of research/archive.
 QUANTIZER="packages/api/research/archive/2026-05/experiments/quantize-vectors.ts"
 TMP=/data/.vec-rebuild        # temp workdir inside the container's /data
@@ -42,7 +42,6 @@ log() { echo "[rebuild-vector-index] $*"; }
 # writes an empty file. All exec calls use it for consistency.
 dex() { docker exec -i "$CONTAINER" "$@"; }
 
-resume_watchtower() { docker start "$WATCHTOWER" >/dev/null 2>&1 || true; }
 cleanup() { dex rm -rf "$TMP" >/dev/null 2>&1 || true; }
 trap 'cleanup' EXIT
 
@@ -124,15 +123,19 @@ if ! dex sh -c "test -f $TMP/vectors-int8.norms.bin"; then
 fi
 log "verified: temp int8 has ${NEW_INT8_N} vectors + norms sidecar."
 
-# ── Step 3: back up (single rotating), pause Watchtower, promote atomically ──
+# ── Step 3: back up (single rotating), block deploys, promote atomically ──
 dex sh -c '
 	cp -f /data/vectors-int8.bin       /data/vectors-int8.bin.bak       2>/dev/null || true
 	cp -f /data/vectors-int8.norms.bin /data/vectors-int8.norms.bin.bak 2>/dev/null || true
 	cp -f /data/vectors.meta.jsonl     /data/vectors.meta.jsonl.bak     2>/dev/null || true
 '
-log "pausing ${WATCHTOWER} for the swap…"
-docker stop "$WATCHTOWER" >/dev/null 2>&1 || true
-trap 'cleanup; resume_watchtower' EXIT
+if [ -w "$DEPLOY_LOCK" ]; then
+	exec 8>>"$DEPLOY_LOCK"
+	flock -w 300 8 || { log "ERROR: a deploy has held $DEPLOY_LOCK for 5 min; aborting (canonical index untouched)."; exit 1; }
+	log "deploys blocked for the swap."
+else
+	log "WARNING: no $DEPLOY_LOCK; a deploy could land mid-swap."
+fi
 
 # Promote everything at once. int8 (what staleness keys on) is renamed LAST so a
 # crash mid-swap never leaves a fresh int8 next to a stale meta.
@@ -160,7 +163,6 @@ for _ in $(seq 1 30); do
 		break
 	fi
 done
-resume_watchtower
 if [ "$ok" -eq 1 ]; then
 	log "done — fresh index (${DBN} vectors) live."
 else

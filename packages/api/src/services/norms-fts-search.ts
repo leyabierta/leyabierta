@@ -49,7 +49,7 @@ const AND_FALLBACK_THRESHOLD = 20;
  * in a separate process, so the API can't be told to flush. A 15-minute TTL
  * caps staleness at the cost of one extra vocab lookup per term every 15 min
  * (each lookup is sub-millisecond and the working set is small). Container
- * restarts (Watchtower, deploys) also reset everything implicitly.
+ * restarts (deploys) also reset everything implicitly.
  */
 const DOCFREQ_CACHE_TTL_MS = 15 * 60 * 1000;
 
