@@ -276,9 +276,10 @@ fi
 # Run a git command inside the container. Network-touching ops (fetch/push/pull)
 # get LEYES_PUSH_TOKEN forwarded + an inline credential helper that supplies it
 # to the HTTPS remote. The token never lands on disk and never appears in
-# `ps`/`docker inspect` (it's piped via -e env var, not a CLI argument).
+# `ps`/`docker inspect`: `-e NAME` without a value makes docker read it from
+# the environment, so it is not a CLI argument either.
 git_in_container() {
-  docker exec -e LEYES_PUSH_TOKEN="${LEYES_PUSH_TOKEN:-}" "$CONTAINER" \
+  LEYES_PUSH_TOKEN="${LEYES_PUSH_TOKEN:-}" docker exec -e LEYES_PUSH_TOKEN "$CONTAINER" \
     git -c "credential.helper=!f() { echo username=x-access-token; echo password=\$LEYES_PUSH_TOKEN; }; f" \
         -C "$LEYES_DIR_CONTAINER" "$@"
 }
@@ -605,9 +606,11 @@ if [ -f "$RESTORE_FLAG" ]; then
     send_alert "leyabierta restore-regressed-texts skipped" "leyes working tree not clean before Step 0.5: $(scrub "$leyes_dirty")"
   else
     # scripts/ is not in the image; copy it next to packages/ (the script uses
-    # relative imports). `/.` copies the contents even if /app/scripts exists.
+    # relative imports). tar, not `docker cp`: the rootfs is read-only and
+    # /app/scripts is a tmpfs, which `docker cp` refuses to write to.
     restore_status=0
-    { docker cp "$REPO_DIR/scripts/." "$CONTAINER:/app/scripts" >> "$LOG" 2>&1 \
+    { tar -C "$REPO_DIR/scripts" -cf - . 2>> "$LOG" \
+        | docker exec -i "$CONTAINER" tar -C /app/scripts --no-same-owner --no-overwrite-dir -xf - >> "$LOG" 2>&1 \
       && docker exec "$CONTAINER" timeout "$RESTORE_TIMEOUT" \
            bun run scripts/ad-hoc/restore-regressed-texts.ts \
            --repo "$LEYES_DIR_CONTAINER" \
@@ -651,7 +654,7 @@ log "  ✓ Ingest done"
 #
 # Writes to ./data/auxiliar inside the container, which resolves through
 # /app/data -> /data (Dockerfile) into the `./data:/data` bind mount
-# (docker-compose.yml), so the file survives restarts and Watchtower rolls.
+# (docker-compose.yml), so the file survives restarts and deploys.
 log "→ Step 2.5: Refresh BOE auxiliary tables (materias, departamentos, ...)"
 if docker exec "$CONTAINER" bun run download-auxiliar >> "$LOG" 2>&1; then
   log "  ✓ Auxiliary tables refreshed"

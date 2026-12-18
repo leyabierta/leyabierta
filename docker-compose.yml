@@ -9,8 +9,16 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Assume any container can be compromised: no capabilities, no way to gain
+# privileges, a process cap, and only the networks and secrets it needs. None of
+# them may ever mount docker.sock (that is root on the host).
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 services:
   api:
+    <<: *hardening
     image: ghcr.io/leyabierta/api:latest
     build: . # Fallback for local development
     restart: unless-stopped
@@ -20,12 +28,22 @@ services:
     volumes:
       - ./data:/data
       - ./og-images:/app/og-images
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777,nosuid,nodev
+      # daily-pipeline.sh Step 0.5 copies scripts/ in here when it is enabled.
+      - /app/scripts:size=32m,uid=1001,gid=1001,mode=0755,nosuid,nodev
     env_file:
       - path: .env.prod
         required: false
     environment:
       - DB_PATH=/data/leyabierta.db
       - REPO_PATH=/data/leyes
+      # .env.prod is shared with compose interpolation and the pipeline; blank
+      # what the API never reads. The pipeline passes LEYES_PUSH_TOKEN per exec.
+      - LEYES_PUSH_TOKEN=
+      - UMAMI_DB_PASSWORD=
+      - UMAMI_APP_SECRET=
       # Pluggable backend feature flags. Defaults = OpenRouter (NaN was
       # cancelled in 2026-08; "nan"/"qwen-llm" are legacy opt-ins that the code
       # only honours when NAN_API_KEY is set).
@@ -43,8 +61,6 @@ services:
       - ASK_PER_MINUTE_LIMIT=${ASK_PER_MINUTE_LIMIT:-2}
       - ASK_PER_DAY_LIMIT=${ASK_PER_DAY_LIMIT:-10}
       - ASK_GLOBAL_DAILY_LIMIT=${ASK_GLOBAL_DAILY_LIMIT:-200}
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     deploy:
       resources:
         limits:
@@ -55,41 +71,24 @@ services:
           # cgroup as a whole). Bump to 8G until the embedding loader is
           # changed to keep RSS bounded under fan-out (see #100 follow-ups).
           memory: 8G
+          pids: 512
           cpus: "4.0"
-
-  watchtower:
-    image: ghcr.io/nicholas-fedor/watchtower:1.25.1
-    restart: unless-stopped
-    logging: *default-logging
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    environment:
-      - WATCHTOWER_CLEANUP=true
-      - WATCHTOWER_POLL_INTERVAL=30
-      - WATCHTOWER_LABEL_ENABLE=true
-      - WATCHTOWER_ROLLING_RESTART=true
-      - DOCKER_API_VERSION=1.54
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-          cpus: "0.5"
-    profiles:
-      - production
 
   # Privacy-first analytics. Cookieless, IP hashed with daily rotating salt.
   # AEPD-compliant for analytics without cookie consent.
   # Exposed via Cloudflare Tunnel at analytics.leyabierta.es.
-  # Major version pinned (v3) so Watchtower auto-updates only patch+minor.
+  # Major version pinned (v3): leyabierta-umami-update.timer (ops/server/) only
+  # ever brings patch+minor.
+  # No env_file here or in umami-db: it would hand them the OpenRouter key and the
+  # GitHub push token. Not read_only: umami rewrites its tracker script at boot.
   umami:
+    <<: *hardening
     image: ghcr.io/umami-software/umami:3
     restart: unless-stopped
     logging: *default-logging
     ports:
       - "127.0.0.1:3001:3000"
-    env_file:
-      - path: .env.prod
-        required: false
+    networks: [analytics, analytics-db]
     environment:
       DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD}@umami-db:5432/umami
       DATABASE_TYPE: postgresql
@@ -111,23 +110,28 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
     deploy:
       resources:
         limits:
           memory: 512M
+          pids: 256
           cpus: "1.0"
     profiles:
       - production
 
   umami-db:
+    <<: *hardening
     image: postgres:17-alpine
+    # The image's postgres user; skips the root entrypoint phase, which would
+    # need capabilities.
+    user: "70:70"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+      - /var/run/postgresql:size=1m,uid=70,gid=70,mode=0775,noexec,nosuid,nodev
+    networks: [analytics-db]
     restart: unless-stopped
     logging: *default-logging
-    env_file:
-      - path: .env.prod
-        required: false
     environment:
       POSTGRES_USER: umami
       POSTGRES_PASSWORD: ${UMAMI_DB_PASSWORD}
@@ -143,9 +147,19 @@ services:
       resources:
         limits:
           memory: 512M
+          pids: 256
           cpus: "1.0"
     profiles:
       - production
+
+networks:
+  # Fixed bridge name: the host firewall denies every outbound connection from it.
+  analytics:
+    driver_opts:
+      com.docker.network.bridge.name: br-umami
+  # No route out, and the API cannot reach it.
+  analytics-db:
+    internal: true
 
 volumes:
   umami-pg-data:

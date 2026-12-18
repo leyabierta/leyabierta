@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Pull one service's image and recreate its container when the image changed.
+# Runs as root from leyabierta-deploy@.service. Replaces Watchtower, which held
+# docker.sock (root on the host) inside an internet-facing compose project.
+#
+# The compose file is the root-owned copy in /etc/leyabierta, never the one in
+# the checkout: the checkout belongs to the unprivileged pipeline user, so
+# reading it here would let that user run any container as root.
+set -euo pipefail
+
+SERVICE=${1:-}
+case "$SERVICE" in
+	api | umami) ;;
+	*) echo "usage: leyabierta-deploy api|umami" >&2; exit 2 ;;
+esac
+
+PROJECT_DIR=/opt/leyabierta/code
+COMPOSE=(docker compose -p code --project-directory "$PROJECT_DIR"
+	--env-file "$PROJECT_DIR/.env.prod" -f /etc/leyabierta/docker-compose.yml
+	--profile production)
+CONTAINER="code-$SERVICE-1"
+
+# Shared with scripts/rebuild-vector-index.sh, which must not be restarted
+# halfway through swapping the index files.
+exec 9>>/run/leyabierta/deploy.lock
+flock -w 600 9 || { echo "deploy.lock busy for 10 min" >&2; exit 1; }
+
+"${COMPOSE[@]}" pull -q "$SERVICE"
+image=$("${COMPOSE[@]}" config --images "$SERVICE" | head -n 1)
+wanted=$(docker image inspect -f '{{.Id}}' "$image")
+running=$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
+[ "$wanted" != "$running" ] || exit 0
+
+echo "$SERVICE: ${running:-none} -> $wanted"
+"${COMPOSE[@]}" up -d --no-deps --no-build "$SERVICE"
+
+for _ in $(seq 1 60); do
+	sleep 3
+	if [ "$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null)" = healthy ]; then
+		echo "$SERVICE: healthy"
+		exit 0
+	fi
+done
+echo "$SERVICE: not healthy 3 min after the deploy" >&2
+exit 1

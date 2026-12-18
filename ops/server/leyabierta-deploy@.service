@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy the latest Ley Abierta %i image
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/leyabierta-deploy %i
+TimeoutStartSec=20min

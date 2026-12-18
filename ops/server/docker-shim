@@ -1,0 +1,5 @@
+#!/bin/sh
+# Installed as /usr/local/bin/docker, ahead of /usr/bin/docker. Whoever can use
+# the socket gets the real client; the pipeline user goes through the allowlist.
+[ -w /var/run/docker.sock ] && exec /usr/bin/docker "$@"
+exec sudo -n /usr/local/sbin/leyabierta-docker "$@"

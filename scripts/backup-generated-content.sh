@@ -40,15 +40,14 @@ cleanup() {
   # The file is owned by the container user: remove it from inside.
   docker exec "$CONTAINER" rm -f "/data/$TMP_NAME" >/dev/null 2>&1 || true
   if [ "$status" -ne 0 ]; then
-    rm -f "$OUT" # uncompressed copy (emails, tokens) left by a failed cp/chmod/gzip
+    rm -f "$OUT" # uncompressed copy (emails, tokens) left by a failed copy/gzip
     send_alert "exit $status — see /opt/leyabierta/logs/backup-generated.log"
   fi
 }
 trap cleanup EXIT
 
 docker exec "$CONTAINER" bun run packages/api/src/scripts/backup-generated-content.ts "/data/$TMP_NAME"
-docker cp "$CONTAINER:/data/$TMP_NAME" "$OUT"
-chmod 600 "$OUT"
+(umask 077 && docker exec "$CONTAINER" cat "/data/$TMP_NAME" > "$OUT")
 gzip -f "$OUT"
 
 SIZE=$(stat -c %s "$OUT.gz")
