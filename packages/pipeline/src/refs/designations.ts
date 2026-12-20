@@ -14,10 +14,7 @@
  */
 
 export type DisposicionSubtype =
-	| "adicional"
-	| "transitoria"
-	| "derogatoria"
-	| "final";
+	"adicional" | "transitoria" | "derogatoria" | "final";
 
 export interface ArticleDesignation {
 	readonly kind: "article";

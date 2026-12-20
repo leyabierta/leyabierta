@@ -39,9 +39,9 @@ describe("remove-email-data", () => {
 		const fake = async (url: string, init?: RequestInit) => {
 			const path = url.replace("https://api.resend.com", "");
 			calls.push(`${init?.method ?? "GET"} ${path}`);
-			expect((init?.headers as Record<string, string>).Authorization).toBe(
-				"Bearer k",
-			);
+			expect(
+				(init?.headers as Record<string, string> | undefined)?.Authorization,
+			).toBe("Bearer k");
 			if (path === "/audiences") return json([{ id: "A1", name: "Alertas" }]);
 			if (path === "/audiences/A1/contacts")
 				return json([{ id: "C1", email: "x@y.es" }]);

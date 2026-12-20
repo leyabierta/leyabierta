@@ -59,7 +59,7 @@ fines:
 2. Aplica SOLO las acciones dentro de la whitelist.
 3. Verifica: `bun run check` (biome). El build (`astro build`) es el gate real y
    corre en CI sobre el PR (`pr-checks.yml`), o localmente con `SEO_RUN_BUILD=1`.
-   NO uses `tsgo`/`tsc`: no está configurado para el paquete Astro y escupe
+   NO uses `tsc`: no está configurado para el paquete Astro y escupe
    cientos de errores falsos preexistentes.
 4. Si algo falla → revierte los cambios de esa acción y sigue con las demás.
    Si todo falla → aborta sin abrir PR y registra el fallo en PROGRESS.

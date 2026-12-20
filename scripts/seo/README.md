@@ -11,7 +11,7 @@ inspect-urls.ts ─► index-coverage.json ─┐
                                         ▼
 pull-gsc.ts ─┐
              ├─► plan.ts ─► claude -p (implement) ─► verify ─► gh pr create
-pull-umami.ts┘   (model)      apply plan            tsgo/biome/build
+pull-umami.ts┘   (model)      apply plan            tsc/biome/build
                     ▲
               benchmark.ts picks the model
 ```

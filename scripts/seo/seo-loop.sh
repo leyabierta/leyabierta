@@ -2,7 +2,7 @@
 # Autonomous biweekly SEO loop for leyabierta.es.
 #
 #   pull GSC + Umami  →  model proposes a plan  →  claude -p implements it
-#   →  verify (tsgo + biome + build)  →  open a PR  →  append PROGRESS.md
+#   →  verify (tsc + biome + build)  →  open a PR  →  append PROGRESS.md
 #
 # It NEVER pushes to main or deploys. A human reviews and merges the PR.
 # See .goals/seo/GOAL.md and .goals/seo/PLAYBOOK.md.
@@ -111,7 +111,7 @@ ${PLAN_FILE}. Hard rules:
   blacklisted path — note it in the summary instead.
 - Keep legal accuracy sacred: never misrepresent a norm to rank.
 - After editing, ensure \`bun run check\` (biome) passes. If a change breaks it,
-  revert just that change. Do NOT run tsgo/tsc: it is not configured for the
+  revert just that change. Do NOT run tsc: it is not configured for the
   Astro web package and floods hundreds of pre-existing false errors — ignore it.
 - Do NOT git commit, git push, open PRs, or touch main — leave your edits in the
   working tree; the loop stages, commits and pushes them.
@@ -129,12 +129,12 @@ else
 fi
 
 # ── 4. Verify ───────────────────────────────────────────────────────────────
-# Match how the repo actually gates (there is NO tsgo/tsc/astro-check step in
+# Match how the repo actually gates (there is NO tsc/astro-check step in
 # CI): biome here for a fast local check, and the full astro build as the real
 # type+build gate. The build runs on the PR via pr-checks.yml (push to
 # seo-loop/**); locally it is opt-in (SEO_RUN_BUILD=1) because the 12k-page
 # build is slow and needs the leyes content.
-# NOTE: `bunx tsgo --noEmit` from the repo root does NOT work for the Astro web
+# NOTE: `bunx tsc --noEmit` from the repo root does NOT work for the Astro web
 # package (it needs `astro sync`-generated types + the web tsconfig's DOM lib)
 # and floods hundreds of false errors, so it is deliberately not used here.
 echo "verifying…"

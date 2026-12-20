@@ -35,4 +35,4 @@ visudo -cqf "$sudoers"
 install -m 0440 "$sudoers" /etc/sudoers.d/leyabierta-docker
 
 systemctl daemon-reload
-echo "installed; enable with: systemctl enable --now leyabierta-deploy-{api,umami}.timer"
+echo "installed; enable with: systemctl enable --now leyabierta-deploy-api.timer"

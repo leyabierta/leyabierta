@@ -71,14 +71,15 @@ describe("/_redirects: bare-path → trailing-slash redirects exist", () => {
 		["/leyes", "/leyes/"],
 	];
 
-	test.each(
-		requiredBareToSlash,
-	)("%s → %s exists", (from: string, to: string) => {
-		const rule = rules.find((r) => r.from === from);
-		expect(rule).toBeDefined();
-		expect(rule?.to).toBe(to);
-		expect(rule?.status).toBe(301);
-	});
+	test.each(requiredBareToSlash)(
+		"%s → %s exists",
+		(from: string, to: string) => {
+			const rule = rules.find((r) => r.from === from);
+			expect(rule).toBeDefined();
+			expect(rule?.to).toBe(to);
+			expect(rule?.status).toBe(301);
+		},
+	);
 });
 
 describe("/_redirects: structural sanity", () => {

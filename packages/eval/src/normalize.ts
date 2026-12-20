@@ -25,11 +25,7 @@ const outOverride = flag("out");
 const DEFAULT_OUT_DIR = "/Volumes/Disco1TB/datasets/leyabierta/normalized";
 
 type SourceName =
-	| "dgt"
-	| "sinai-cqa"
-	| "refugiados"
-	| "divorce"
-	| "sinai-triplets";
+	"dgt" | "sinai-cqa" | "refugiados" | "divorce" | "sinai-triplets";
 
 const ALL_SOURCES: SourceName[] = [
 	"dgt",

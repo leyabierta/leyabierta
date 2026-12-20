@@ -87,10 +87,13 @@ venga de fuera puede ejecutar algo en el servidor, y nadie salvo root toca Docke
   runner de GitHub, la sube a GHCR y espera a que `https://api.leyabierta.es/health`
   devuelva el SHA nuevo. Este repo es público: no debe volver a tener un runner
   self-hosted.
-- **El servidor se actualiza solo.** `leyabierta-deploy-api.timer` (cada minuto)
-  y `leyabierta-deploy-umami.timer` (cada día) descargan la imagen y recrean el
-  contenedor si ha cambiado. Sustituyen a Watchtower, que tenía `docker.sock`
-  (equivale a ser root).
+- **La API se actualiza sola.** `leyabierta-deploy-api.timer` (cada minuto)
+  descarga la imagen y recrea el contenedor si ha cambiado. Sustituye a
+  Watchtower, que tenía `docker.sock` (equivale a ser root).
+- **Umami no se actualiza solo.** Es nuestro fork (`LyricalString/umami`), con la
+  versión exacta en `docker-compose.yml`. Para cambiarla: copia de la base de
+  datos, cambiar la etiqueta, aplicar el compose y
+  `systemctl start leyabierta-deploy@umami`.
 - **El compose de producción es una copia de root** en `/etc/leyabierta/`. Un
   cambio en `docker-compose.yml` **no se aplica al mergear**.
 - **El usuario del pipeline no está en el grupo `docker`.** Su `docker` pasa por

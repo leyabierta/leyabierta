@@ -17,9 +17,7 @@ import {
 } from "@leyabierta/pipeline";
 
 export type LastSyncSource =
-	| "state_watermark"
-	| "state_file_mtime"
-	| "unavailable";
+	"state_watermark" | "state_file_mtime" | "unavailable";
 
 export interface StatusData {
 	norms_count: number;

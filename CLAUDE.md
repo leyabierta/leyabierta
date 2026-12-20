@@ -605,6 +605,8 @@ bun run ingest                 # 3. Rebuild DB from enriched JSON cache (~2 min)
 - Prefer Bun APIs over Node.js equivalents
 - Use Biome for linting and formatting (not ESLint/Prettier)
 - Use bunx over npx, bun over npm
+- Pin exact versions everywhere (package.json, Docker tags, actions by SHA, `bunx tool@x.y.z`). Never a range, `latest` or a major tag. Reinstalling must never change a version
+- Change a version only for a security patch, or a feature the owner approved. `security-deps.yml` checks every 6 hours and opens the PR. A critical advisory with a published fix overrides the 3-day `minimumReleaseAge`: patch it within 24 hours
 
 ## Task & Community Management (GitHub)
 
