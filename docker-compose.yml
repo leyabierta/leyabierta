@@ -77,13 +77,13 @@ services:
   # Privacy-first analytics. Cookieless, IP hashed with daily rotating salt.
   # AEPD-compliant for analytics without cookie consent.
   # Exposed via Cloudflare Tunnel at analytics.leyabierta.es.
-  # Major version pinned (v3): leyabierta-umami-update.timer (ops/server/) only
-  # ever brings patch+minor.
+  # Our fork (github.com/LyricalString/umami): upstream's release with patched
+  # dependencies. Exact tag, changed by hand; back up the database first.
   # No env_file here or in umami-db: it would hand them the OpenRouter key and the
   # GitHub push token. Not read_only: umami rewrites its tracker script at boot.
   umami:
     <<: *hardening
-    image: ghcr.io/umami-software/umami:3
+    image: ghcr.io/lyricalstring/umami:3.5.1-7d845bd9
     restart: unless-stopped
     logging: *default-logging
     ports:
@@ -121,7 +121,7 @@ services:
 
   umami-db:
     <<: *hardening
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine
     # The image's postgres user; skips the root entrypoint phase, which would
     # need capabilities.
     user: "70:70"

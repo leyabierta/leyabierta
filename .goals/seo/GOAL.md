@@ -29,7 +29,7 @@ con GSC como fuente de verdad en vez de un eval harness.
   `PLAYBOOK.md` (meta, JSON-LD, internal linking, hub pages, sitemap hints).
   NO puede tocar la API, el pipeline, datos, secrets, ni la lógica de negocio.
 - **Verificación obligatoria.** Ningún PR se abre si `bun run build`,
-  `bunx tsgo --noEmit` o `bun run check` (biome) fallan.
+  `bunx tsc --noEmit` o `bun run check` (biome) fallan.
 - **Presupuesto.** Presupuesto de inferencia por iteración: ver docs/ privado.
   Escalar a humano si se supera.
 - **Privacidad.** Los snapshots de GSC/Umami y la bitácora (`data/seo/`) son

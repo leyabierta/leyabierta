@@ -1,6 +1,9 @@
 # Bun install configuration.
 
 [install]
+# `bun add` writes an exact version, never a range.
+exact = true
+
 # Refuse to install package versions published less than 3 days ago.
 # Defense against supply-chain attacks where a malicious version is
 # published and yanked within hours (nx-style, eslint-config-prettier

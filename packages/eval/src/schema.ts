@@ -20,11 +20,7 @@ export type ProvenanceSource =
 export type JudgeVerdict = "accept" | "reject";
 
 export type JudgeConcernType =
-	| "leak"
-	| "answer-fit"
-	| "voice"
-	| "specificity"
-	| "ambiguity";
+	"leak" | "answer-fit" | "voice" | "specificity" | "ambiguity";
 
 export type JudgeConcernSeverity = "minor" | "major";
 

@@ -657,12 +657,7 @@ export function pathViolations(files: string[]): string[] {
 }
 
 export type ActionType =
-	| "meta"
-	| "jsonld"
-	| "internal-link"
-	| "hub-page"
-	| "copy"
-	| "sitemap-hint";
+	"meta" | "jsonld" | "internal-link" | "hub-page" | "copy" | "sitemap-hint";
 
 export interface PlanAction {
 	id: string;

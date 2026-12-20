@@ -6,7 +6,7 @@
 	// `astro:content` types that `astro sync` generates, neither of which
 	// belongs in a Bun server config. Type-checking it from here produced ~98
 	// bogus errors ("Cannot find name 'document'"), which is a large part of
-	// why `tsgo --noEmit` stopped being a signal anyone looked at. It has its
+	// why `tsc --noEmit` stopped being a signal anyone looked at. It has its
 	// own tsconfig and is checked with `astro check` — see `bun run typecheck`.
 	//
 	// research/archive is excluded because it is exactly that: archived,

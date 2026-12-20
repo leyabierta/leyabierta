@@ -348,21 +348,18 @@ describe("GET /v1/changelog", () => {
 		expect(typeof body.error).toBe("string");
 	});
 
-	test.each([
-		"weeks=",
-		"limit=",
-		"offset=",
-		"weeks=&limit=&offset=",
-		"since=",
-	])("empty %s falls back to the default (as before)", async (qs) => {
-		const res = await request(`/v1/changelog?${qs}`);
-		expect(res.status).toBe(200);
-		const body = (await res.json()) as ChangelogResponse;
-		expect(body.weeks).toBe(4);
-		expect(body.limit).toBe(50);
-		expect(body.offset).toBe(0);
-		expect(body.reforms).toHaveLength(2);
-	});
+	test.each(["weeks=", "limit=", "offset=", "weeks=&limit=&offset=", "since="])(
+		"empty %s falls back to the default (as before)",
+		async (qs) => {
+			const res = await request(`/v1/changelog?${qs}`);
+			expect(res.status).toBe(200);
+			const body = (await res.json()) as ChangelogResponse;
+			expect(body.weeks).toBe(4);
+			expect(body.limit).toBe(50);
+			expect(body.offset).toBe(0);
+			expect(body.reforms).toHaveLength(2);
+		},
+	);
 
 	test("a reform with a summary yields exactly one row (no DISTINCT needed)", async () => {
 		const recent = new Date();

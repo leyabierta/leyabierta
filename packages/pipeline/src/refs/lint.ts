@@ -49,10 +49,7 @@ import {
 export type FindingFamily = "reference" | "numbering" | "currency" | "coverage";
 
 export type FindingKind =
-	| "dangling"
-	| "duplicate"
-	| "target-derogated"
-	| "not-in-corpus";
+	"dangling" | "duplicate" | "target-derogated" | "not-in-corpus";
 
 export type FindingBasis = "structural" | "mechanical";
 

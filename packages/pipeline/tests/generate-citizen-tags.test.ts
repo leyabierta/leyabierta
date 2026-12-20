@@ -217,7 +217,7 @@ describe("generate-citizen-tags.ts (daily cron) per-article summaries", () => {
 		expect(await runCron(["--force"])).toBe(0);
 		const sent = articleBodies();
 		expect(sent).toHaveLength(1);
-		expect((sent[0]?.messages as { content: string }[])[1]?.content).toContain(
+		expect((sent[0]!.messages as { content: string }[])[1]?.content).toContain(
 			LONG_ARTICLE,
 		);
 		const rows = summaries();

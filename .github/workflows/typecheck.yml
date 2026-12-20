@@ -1,6 +1,6 @@
 name: Typecheck
 
-# Gates the Bun-side packages (pipeline, api, eval, shared) on `tsgo --noEmit`.
+# Gates the Bun-side packages (pipeline, api, eval, shared) on `tsc --noEmit`.
 # Kept as its own lightweight workflow — no leyes checkout, no Astro — so it
 # runs fast on any TypeScript change. packages/web is browser/Astro code and is
 # type-checked separately via `astro check` in pr-checks.yml (build-and-smoke),
@@ -24,6 +24,9 @@ on:
       - "tsconfig.json"
       - ".github/workflows/typecheck.yml"
 
+  # security-deps.yml starts this for the fix PR it opens.
+  workflow_dispatch:
+
 permissions:
   contents: read
 
@@ -32,11 +35,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tsgo:
-    name: tsgo (Bun packages)
+  tsc:
+    name: tsc (Bun packages)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -44,5 +47,5 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: tsgo --noEmit
+      - name: tsc --noEmit
         run: bun run typecheck

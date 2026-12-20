@@ -69,3 +69,28 @@ describe("CI workflows", () => {
 		expect(offenders).toEqual([]);
 	});
 });
+
+// Updates happen on purpose, never because something was reinstalled.
+describe("Exact versions", () => {
+	test("no package.json declares a range", async () => {
+		const files = [
+			"package.json",
+			...new Bun.Glob("packages/*/package.json").scanSync({ cwd: ROOT }),
+		];
+		const offenders: string[] = [];
+
+		for (const file of files) {
+			const json = await Bun.file(`${ROOT}${file}`).json();
+			for (const [name, range] of Object.entries({
+				...json.dependencies,
+				...json.devDependencies,
+			})) {
+				if (!/^(\d+\.\d+\.\d+|workspace:)/.test(String(range))) {
+					offenders.push(`${file}: ${name} ${range}`);
+				}
+			}
+		}
+
+		expect(offenders).toEqual([]);
+	});
+});
