@@ -8,14 +8,9 @@ name: PR checks
 # so PRs were never gated on a real build. This is the gate.
 
 on:
+  # No path filter: these jobs are required checks on main, and a required check
+  # that never starts leaves the PR waiting forever.
   pull_request:
-    paths:
-      - "packages/**"
-      - "scripts/**"
-      - "lefthook.yml"
-      - "package.json"
-      - "bun.lock"
-      - ".github/workflows/pr-checks.yml"
   # SEO-loop branches are pushed by a deploy key and their PR is opened by the
   # GITHUB_TOKEN (seo-open-pr.yml) — which, by design, does NOT trigger
   # pull_request workflows. Running the same gate on the push makes its check
@@ -23,14 +18,6 @@ on:
   push:
     branches:
       - "seo-loop/**"
-    # keep these paths in sync with pull_request.paths above
-    paths:
-      - "packages/**"
-      - "scripts/**"
-      - "lefthook.yml"
-      - "package.json"
-      - "bun.lock"
-      - ".github/workflows/pr-checks.yml"
 
 permissions:
   contents: read
