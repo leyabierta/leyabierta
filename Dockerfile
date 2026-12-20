@@ -29,6 +29,7 @@ COPY packages/api/package.json packages/api/
 COPY packages/eval/package.json packages/eval/
 COPY packages/pipeline/package.json packages/pipeline/
 COPY packages/web/package.json packages/web/
+COPY packages/tsgo/ packages/tsgo/
 
 # Install production dependencies
 RUN bun install --frozen-lockfile

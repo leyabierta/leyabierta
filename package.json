@@ -9,7 +9,7 @@
 	],
 	"scripts": {
 		"check": "biome check .",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "tsgo --noEmit",
 		"format": "biome check --write .",
 		"test": "bun test",
 		"pipeline": "bun run packages/pipeline/src/cli.ts",
@@ -26,12 +26,13 @@
 		"generate-og": "bun run packages/api/src/scripts/generate-og-images.ts"
 	},
 	"devDependencies": {
+		"@leyabierta/tsgo": "workspace:*",
 		"@biomejs/biome": "2.6.11",
 		"@types/bun": "1.4.5",
 		"@types/markdown-it": "14.2.0",
 		"markdown-it": "14.3.4",
 		"pdf-parse": "2.4.5",
-		"typescript": "7.0.2",
+		"typescript": "6.0.3",
 		"unpdf": "1.9.1"
 	},
 	"dependencies": {

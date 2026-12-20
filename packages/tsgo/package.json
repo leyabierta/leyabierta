@@ -1,0 +1,13 @@
+{
+	"name": "@leyabierta/tsgo",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"description": "`tsgo` command backed by TypeScript 7, next to the typescript@6 that astro check needs",
+	"bin": {
+		"tsgo": "./bin/tsgo.mjs"
+	},
+	"dependencies": {
+		"typescript": "7.0.2"
+	}
+}

@@ -19,5 +19,6 @@ minimumReleaseAgeExcludes = [
   "@leyabierta/api",
   "@leyabierta/eval",
   "@leyabierta/pipeline",
+  "@leyabierta/tsgo",
   "@leyabierta/web",
 ]
