@@ -26,7 +26,8 @@ exec 9>>/run/leyabierta/deploy.lock
 flock -w 600 9 || { echo "deploy.lock busy for 10 min" >&2; exit 1; }
 
 "${COMPOSE[@]}" pull -q "$SERVICE"
-image=$("${COMPOSE[@]}" config --images "$SERVICE" | head -n 1)
+# Not `config --images`: it also lists the images of depends_on, in any order.
+image=$("${COMPOSE[@]}" config --format json "$SERVICE" | jq -er --arg s "$SERVICE" '.services[$s].image')
 wanted=$(docker image inspect -f '{{.Id}}' "$image")
 running=$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
 [ "$wanted" != "$running" ] || exit 0
