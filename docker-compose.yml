@@ -83,7 +83,7 @@ services:
   # GitHub push token. Not read_only: umami rewrites its tracker script at boot.
   umami:
     <<: *hardening
-    image: ghcr.io/lyricalstring/umami:3.5.1-7d845bd9
+    image: ghcr.io/lyricalstring/umami:3.5.1-1ffd379e@sha256:b2b8cc6c0e540592ad1ea6d5b8bdb6dbbaafce2adfc42bb6d31f90fd4230ff6e
     restart: unless-stopped
     logging: *default-logging
     ports:
