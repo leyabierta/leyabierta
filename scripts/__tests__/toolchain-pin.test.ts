@@ -43,7 +43,9 @@ describe("Bun version pin", () => {
 
 		expect(tags.length).toBeGreaterThan(0);
 		for (const tag of tags) {
-			expect(tag).toBe(`${version}-slim`);
+			const [name, digest] = String(tag).split("@");
+			expect(name).toBe(`${version}-slim`);
+			expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
 		}
 	});
 });
