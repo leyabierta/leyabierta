@@ -121,7 +121,7 @@ services:
 
   umami-db:
     <<: *hardening
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     # The image's postgres user; skips the root entrypoint phase, which would
     # need capabilities.
     user: "70:70"
