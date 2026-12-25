@@ -3,7 +3,7 @@
 	"type": "module",
 	"license": "AGPL-3.0-only",
 	"private": true,
-	"packageManager": "bun@1.4.5",
+	"packageManager": "bun@1.5.0",
 	"workspaces": [
 		"packages/*"
 	],

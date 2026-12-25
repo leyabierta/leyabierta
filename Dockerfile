@@ -1,5 +1,5 @@
 # ── Build stage: compile the SIMD .so so gcc never reaches the runtime image ──
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS simd-builder
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS simd-builder
 
 WORKDIR /build
 
@@ -10,7 +10,7 @@ COPY packages/api/src/services/rag/vector-simd.c .
 RUN gcc -O3 -mavx2 -mfma -shared -fPIC -o vector-simd.linux-amd64.so vector-simd.c
 
 # ── Runtime stage: slim, no compiler toolchain ──
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
 
 WORKDIR /app
 
