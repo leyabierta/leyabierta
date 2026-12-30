@@ -18,3 +18,12 @@ export function defaultReasoning(
 ): { effort: "minimal" } | undefined {
 	return model.startsWith("openai/") ? { effort: "minimal" } : undefined;
 }
+
+/**
+ * Reasoning off, for calls a citizen waits on. Even "minimal" spends hundreds
+ * of tokens on gpt-6-luna, seconds of waiting. A model that cannot turn it off
+ * answers 400. Nothing for the models `defaultReasoning` leaves alone.
+ */
+export function noReasoning(model: string): { effort: "none" } | undefined {
+	return defaultReasoning(model) && { effort: "none" };
+}

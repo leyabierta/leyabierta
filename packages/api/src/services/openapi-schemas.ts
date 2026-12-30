@@ -566,7 +566,8 @@ export const RESPONSE_SCHEMAS: Record<
 				last_sync_source: { type: "string", nullable: true },
 				ai_stages: {
 					type: "object",
-					description: "Per AI stage: analyzer, proposals and rerank.",
+					description:
+						"Per AI stage: analyzer, embedding, proposals and rerank.",
 					additionalProperties: {
 						type: "object",
 						properties: {

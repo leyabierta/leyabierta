@@ -3,9 +3,10 @@
  *
  * Wraps the five FTS5 sub-queries (main / synonym / namedLaw / coreLaw / recent)
  * that historically lived inline in `pipeline.ts` (twice — `runBm25` and
- * `runBm252` — Sprint 3 closes the duplication). Each stage runs directly via
- * the synchronous `bm25HybridSearch` (Bun SQLite WAL allows concurrent readers,
- * so all five stages parallelise via Promise.all without any worker pool).
+ * `runBm252` — Sprint 3 closes the duplication). Each stage calls the
+ * synchronous `bm25HybridSearch` on the main thread, one after another. They
+ * share one ranking cache because their queries overlap, and the event loop
+ * runs between stages so other requests are not held up by all five.
  *
  * BM25 was previously routed through the shared vector worker pool, which added
  * 6-9s of dispatch overhead per request (pool designed for SIMD vector ops, not
@@ -30,7 +31,7 @@ import {
 	isFundamentalRank,
 	resolveNormsByName,
 } from "./analyzer.ts";
-import { bm25HybridSearch } from "./blocks-fts.ts";
+import { type Bm25RankingCache, bm25HybridSearch } from "./blocks-fts.ts";
 import type { InMemoryVectorIndex } from "./embeddings.ts";
 import { resolveJurisdiction } from "./jurisdiction.ts";
 import type { RankedItem } from "./rrf.ts";
@@ -76,11 +77,14 @@ export function bm25HitsToRanked(hits: Bm25Hit[]): RankedItem[] {
 	}));
 }
 
+/** Let pending I/O (and other requests) run before more synchronous work. */
+export function yieldToEventLoop(): Promise<void> {
+	return new Promise((resolve) => setImmediate(resolve));
+}
+
 /**
- * Dispatch all five BM25 stages concurrently via the synchronous SQLite path.
- * Bun's WAL mode allows concurrent readers, so Promise.all gives real parallelism
- * without any worker-pool overhead. Returns raw hit lists per stage plus a per-
- * stage timing map for log/trace consumers.
+ * Run the five BM25 stages. Returns raw hit lists per stage plus a per-stage
+ * timing map for log/trace consumers.
  */
 export async function dispatchBm25Stages(opts: {
 	db: Database;
@@ -88,8 +92,16 @@ export async function dispatchBm25Stages(opts: {
 	analyzed: AnalyzedQuery;
 	embeddingNormIds: string[];
 	vectors: InMemoryVectorIndex | null; // kept for API compatibility; unused since pool removed
+	/** Rankings already computed for this question, if any. */
+	rankings?: Bm25RankingCache;
 }): Promise<Bm25StageResult> {
-	const { db, question, analyzed, embeddingNormIds } = opts;
+	const {
+		db,
+		question,
+		analyzed,
+		embeddingNormIds,
+		rankings = new Map(),
+	} = opts;
 	const dispatchT0 = performance.now();
 
 	const synonymInputs =
@@ -195,87 +207,46 @@ export async function dispatchBm25Stages(opts: {
 	}
 
 	const stageTimings: Record<string, number> = {};
-	const stageT = (k: string) => {
+	const runStage = async (
+		name: string,
+		inputs: { query: string; keywords: string[]; filter: string[] } | null,
+		topK: number,
+	): Promise<Bm25Hit[]> => {
+		if (!inputs) return [];
+		await yieldToEventLoop();
 		const start = performance.now();
-		return () => {
-			stageTimings[k] = performance.now() - start;
-		};
+		const hits = bm25HybridSearch(
+			db,
+			inputs.query,
+			inputs.keywords,
+			topK,
+			inputs.filter,
+			rankings,
+		);
+		stageTimings[name] = performance.now() - start;
+		return hits;
 	};
 
-	// BM25 always runs on the direct sync path. The worker pool added 6-9s of
-	// dispatch overhead for sub-millisecond FTS5 queries. WAL concurrent readers
-	// give us real parallelism through Promise.all without any pool cost.
-	const runBm25 = async (
-		query: string,
-		keywords: string[],
-		topK: number,
-		filter?: string[],
-	): Promise<Bm25Hit[]> => bm25HybridSearch(db, query, keywords, topK, filter);
-
-	const mainStop = stageT("main");
-	const synonymStop = synonymInputs ? stageT("synonym") : () => {};
-	const namedLawStop = namedLawInputs ? stageT("namedLaw") : () => {};
-	const coreLawStop = coreLawInputs ? stageT("coreLaw") : () => {};
-	const recentStop = recentInputs ? stageT("recent") : () => {};
-
-	const poolDispatchT0 = performance.now();
-
-	const [main, synonym, namedLaw, coreLaw, recent] = await Promise.all([
-		runBm25(
-			question,
-			analyzed.keywords,
-			RERANK_POOL_SIZE,
-			embeddingNormIds,
-		).then((r) => {
-			mainStop();
-			return r;
-		}),
-		synonymInputs
-			? runBm25(
-					synonymInputs.query,
-					synonymInputs.keywords,
-					RERANK_POOL_SIZE,
-					embeddingNormIds,
-				).then((r) => {
-					synonymStop();
-					return r;
-				})
-			: Promise.resolve([] as Bm25Hit[]),
-		namedLawInputs
-			? runBm25(
-					namedLawInputs.query,
-					namedLawInputs.keywords,
-					Math.floor(RERANK_POOL_SIZE / 2),
-					namedLawInputs.filter,
-				).then((r) => {
-					namedLawStop();
-					return r;
-				})
-			: Promise.resolve([] as Bm25Hit[]),
-		coreLawInputs
-			? runBm25(
-					coreLawInputs.query,
-					coreLawInputs.keywords,
-					Math.floor(RERANK_POOL_SIZE / 2),
-					coreLawInputs.filter,
-				).then((r) => {
-					coreLawStop();
-					return r;
-				})
-			: Promise.resolve([] as Bm25Hit[]),
-		recentInputs
-			? runBm25(
-					recentInputs.query,
-					recentInputs.keywords,
-					Math.floor(RERANK_POOL_SIZE / 2),
-					recentInputs.filter,
-				).then((r) => {
-					recentStop();
-					return r;
-				})
-			: Promise.resolve([] as Bm25Hit[]),
-	]);
-	probe("pool-dispatch-all-stages", poolDispatchT0);
+	const stagesT0 = performance.now();
+	const half = Math.floor(RERANK_POOL_SIZE / 2);
+	const main = await runStage(
+		"main",
+		{
+			query: question,
+			keywords: analyzed.keywords,
+			filter: embeddingNormIds,
+		},
+		RERANK_POOL_SIZE,
+	);
+	const synonym = await runStage(
+		"synonym",
+		synonymInputs && { ...synonymInputs, filter: embeddingNormIds },
+		RERANK_POOL_SIZE,
+	);
+	const namedLaw = await runStage("namedLaw", namedLawInputs, half);
+	const coreLaw = await runStage("coreLaw", coreLawInputs, half);
+	const recent = await runStage("recent", recentInputs, half);
+	probe("all-stages", stagesT0);
 	probe("dispatch-total", dispatchT0);
 
 	return { main, synonym, namedLaw, coreLaw, recent, stageTimings };

@@ -442,9 +442,9 @@ export class RagPipeline {
 			yield { type: "progress", step: "analyzing" };
 
 			// Buffer for `progress` events emitted from inside runRetrievalCore.
-			// The callback fires synchronously from a worker awaiting context;
-			// we drain the buffer between awaits in the keepalive loop.
+			// Each one wakes the loop below so the client sees it at once.
 			const progressBuffer: Array<ProgressEventPayload> = [];
+			let wake = () => {};
 
 			// Retrieval can take >100s on the production server, longer than the
 			// Cloudflare Tunnel idle timeout. Interleave keepalive events every
@@ -452,35 +452,30 @@ export class RagPipeline {
 			// keeps the connection open.
 			const retrievalPromise = this.retrieve(request, trace, (payload) => {
 				progressBuffer.push(payload);
+				wake();
 			});
 			let retrievalDone = false;
-			retrievalPromise.finally(() => {
+			const settle = () => {
 				retrievalDone = true;
-			});
-			while (!retrievalDone) {
-				const tick = new Promise<"tick">((r) =>
-					setTimeout(() => r("tick"), 10_000),
-				);
-				const winner = await Promise.race([
-					retrievalPromise.then(() => "done" as const),
-					tick,
-				]);
-				// Drain buffered progress events before yielding keepalive/done.
-				while (progressBuffer.length > 0) {
-					const p = progressBuffer.shift()!;
-					yield { type: "progress", ...p };
+				wake();
+			};
+			retrievalPromise.then(settle, settle);
+			while (!retrievalDone || progressBuffer.length > 0) {
+				const payload = progressBuffer.shift();
+				if (payload) {
+					yield { type: "progress", ...payload };
+					continue;
 				}
-				if (winner === "tick" && !retrievalDone) {
-					yield { type: "keepalive" };
-				}
-			}
-			// Final drain in case the last progress event landed after the
-			// tick race resolved but before the loop re-checked the buffer.
-			while (progressBuffer.length > 0) {
-				const p = progressBuffer.shift()!;
-				yield { type: "progress", ...p };
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				const reason = await new Promise<"wake" | "tick">((resolve) => {
+					wake = () => resolve("wake");
+					timer = setTimeout(() => resolve("tick"), 10_000);
+				});
+				clearTimeout(timer);
+				if (reason === "tick") yield { type: "keepalive" };
 			}
 			const retrieval = await retrievalPromise;
+			const retrievedMs = Date.now() - start;
 
 			const totalRetrieveCost =
 				retrieval.cost.analyze + retrieval.cost.embedding;
@@ -602,6 +597,7 @@ export class RagPipeline {
 			});
 
 			let fullText = "";
+			let firstTextMs = 0;
 			let synthesisTokensIn = 0;
 			let synthesisTokensOut = 0;
 			let synthesisCost = 0;
@@ -612,6 +608,7 @@ export class RagPipeline {
 				systemPrompt,
 			})) {
 				if (event.type === "delta") {
+					firstTextMs ||= Date.now() - start;
 					fullText += event.text;
 					yield { type: "chunk", text: event.text };
 				} else if (event.type === "done") {
@@ -660,6 +657,9 @@ export class RagPipeline {
 			});
 
 			const latencyMs = Date.now() - start;
+			console.log(
+				`[rag-timing] stream retrieved=${retrievedMs}ms first_text=${firstTextMs}ms total=${latencyMs}ms`,
+			);
 			const totalCost = totalRetrieveCost + synthesisCost;
 			const totalTokensIn = totalRetrieveIn + synthesisTokensIn;
 			const totalTokensOut = totalRetrieveOut + synthesisTokensOut;

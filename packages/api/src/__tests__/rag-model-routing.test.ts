@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
 	defaultReasoning,
+	noReasoning,
 	openRouterProviderField,
 } from "../services/openrouter.ts";
 import { analyzeQuery } from "../services/rag/analyzer.ts";
@@ -115,7 +116,7 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 		expect(bodies[0]?.reasoning).toEqual(SYNTHESIS_REASONING);
 	});
 
-	it("analyzer and auxiliary calls use OPENROUTER_LLM_MODEL with minimal reasoning and ZDR", async () => {
+	it("analyzer (reasoning off) and auxiliary calls use OPENROUTER_LLM_MODEL and ZDR", async () => {
 		const bodies = stub();
 		await analyzeQuery("k", "¿Cuántos días de vacaciones tengo?");
 		await generatePostSynthExtras({
@@ -127,11 +128,14 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 		expect(bodies).toHaveLength(3);
 		for (const b of bodies) {
 			expect(b.model).toBe(OPENROUTER_LLM_MODEL);
-			expect(b.reasoning).toEqual(defaultReasoning(OPENROUTER_LLM_MODEL));
 			expect(b.provider).toEqual(openRouterProviderField().provider);
 		}
+		expect(bodies[0]?.reasoning).toEqual(noReasoning(OPENROUTER_LLM_MODEL));
+		for (const b of bodies.slice(1)) {
+			expect(b.reasoning).toEqual(defaultReasoning(OPENROUTER_LLM_MODEL));
+		}
 		if (!process.env.OPENROUTER_LLM_MODEL) {
-			expect(bodies[0]?.reasoning).toEqual({ effort: "minimal" });
+			expect(bodies[0]?.reasoning).toEqual({ effort: "none" });
 		}
 	});
 

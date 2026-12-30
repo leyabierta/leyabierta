@@ -120,14 +120,14 @@ describe("llmRerank", () => {
 		);
 	});
 
-	it("defaults to gpt-6-luna with minimal reasoning and ZDR routing", async () => {
+	it("defaults to gpt-6-luna with reasoning off and ZDR routing", async () => {
 		const calls = { n: 0, bodies: [] as string[] };
 		await llmRerank("k", "q", cands, 1, {
 			fetchFn: fakeFetch([ok('{"ranked":[{"id":2}]}')], calls),
 		});
 		const body = JSON.parse(calls.bodies[0]!);
 		expect(body.model).toBe("openai/gpt-6-luna");
-		expect(body.reasoning).toEqual({ effort: "minimal" });
+		expect(body.reasoning).toEqual({ effort: "none" });
 		expect(body.provider).toMatchObject({
 			zdr: true,
 			data_collection: "deny",

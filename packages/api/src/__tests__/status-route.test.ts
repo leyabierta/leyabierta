@@ -84,6 +84,7 @@ describe("GET /v1/status", () => {
 		const body = (await res.json()) as { ai_stages: Record<string, unknown> };
 		expect(Object.keys(body.ai_stages).sort()).toEqual([
 			"analyzer",
+			"embedding",
 			"proposals",
 			"rerank",
 		]);
