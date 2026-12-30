@@ -19,6 +19,8 @@ import {
 	defaultReasoning,
 	errorForLog,
 	type OpenRouterReasoning,
+	type StreamDelta,
+	type StreamDone,
 } from "../openrouter.ts";
 import {
 	describeNormScope,
@@ -27,6 +29,7 @@ import {
 	numbersToDigits,
 } from "./analyzer.ts";
 import { buildArticleAnchor } from "./anchor.ts";
+import { answerStream } from "./answer-stream.ts";
 import { articleKey, articleLabel, refersTo } from "./article-number.ts";
 import {
 	EFFECTIVE_LLM_MODEL,
@@ -50,7 +53,7 @@ import {
 /**
  * Synthesis model — the model that writes the answer, reported as
  * `meta.model` (default: OpenRouter OPENROUTER_SYNTHESIS_MODEL =
- * openai/gpt-6-luna, with SYNTHESIS_REASONING = { effort: "minimal" }).
+ * openai/gpt-6-luna, with SYNTHESIS_REASONING = { effort: "none" }).
  * With the legacy LLM_BACKEND=nan opt-in it is qwen3.6.
  *
  * AUX_MODEL (OPENROUTER_LLM_MODEL, default openai/gpt-6-luna) serves the
@@ -71,6 +74,11 @@ const KEY_HEADER =
 	"ARTÍCULOS QUE SUELEN DECIDIR UN CASO COMO ESTE (repásalos uno a uno antes de responder y recoge lo que cada uno aporte; si alguno no encaja, ignóralo):";
 const SUPPORT_HEADER =
 	"--- ARTÍCULOS DE APOYO (contiguos a los anteriores o de otras leyes que suelen regular el caso: úsalos solo si responden a la pregunta) ---";
+/**
+ * The model compares badly when it writes the conclusion first, so the first
+ * field it fills is the comparison. It is dropped: nobody reads it.
+ */
+const CHECKS_FIELD_INSTRUCTION = `"checks": lo que compruebas antes de responder; la persona no lo verá. Compara cada tiempo o cantidad de su pregunta con TODOS los plazos, tramos o límites de los artículos que le afecten, uno por uno y en la misma unidad (1 mes = 30 días, 1 año = 12 meses = 365 días), y di el resultado. Si hay una tabla, di el tramo en el que cae. Ejemplo: "10 semanas = 70 días. Preaviso, mínimo de 3 meses = 90 días: 70 < 90, no llega. Reclamación, 1 año = 365 días: 70 < 365, dentro". Si la pregunta no trae ningún tiempo ni cantidad, escribe "ninguna".`;
 
 // ── Citation type ──
 
@@ -142,15 +150,17 @@ PREGUNTAS DE SEGUIMIENTO (next_questions):
 - Máximo 90 caracteres cada una.
 - Si declined=true, devuelve [].
 
-Responde con JSON: {"answer": "...", "citations": [...], "declined": false, "tldr": "...", "next_questions": ["...", "...", "..."]}`;
+COMPROBACIÓN ANTES DE RESPONDER:
+- ${CHECKS_FIELD_INSTRUCTION}
+
+Responde con JSON: {"checks": "...", "answer": "...", "citations": [...], "declined": false, "tldr": "...", "next_questions": ["...", "...", "..."]}`;
 
 // In streaming mode, tldr + next_questions are produced by a separate
 // post-synthesis call (`generatePostSynthExtras`). Strip both sections from
-// the streamed prompt so the model doesn't dump "tldr\n..." and
-// "next_questions\n..." inline in the plain-text answer.
+// the streamed prompt and ask for the two-field JSON object instead.
 export const SYSTEM_PROMPT_STREAM = SYSTEM_PROMPT.replace(
 	/\nRESPUESTA CORTA \(tldr\):[\s\S]*$/,
-	"\nResponde directamente en texto plano. NO envuelvas en JSON. Usa citas inline [norm_id, Artículo N] como se indica arriba.",
+	`\nResponde con JSON de dos campos, en este orden:\n- ${CHECKS_FIELD_INSTRUCTION}\n- "answer": el texto para la persona, en texto plano, con citas inline [norm_id, Artículo N] como se indica arriba. Debe concordar con el campo checks y no mencionarlo.`,
 );
 
 export const TEMPORAL_ADDENDUM = `
@@ -327,6 +337,7 @@ export async function synthesizeAnswer(opts: {
 			? opts.apiKey
 			: (getNanApiKey() ?? opts.apiKey);
 	const result = await llmFn<{
+		checks: string;
 		answer: string;
 		citations: Array<{ norm_id: string; article_title: string }>;
 		declined: boolean;
@@ -349,6 +360,7 @@ export async function synthesizeAnswer(opts: {
 			schema: {
 				type: "object",
 				properties: {
+					checks: { type: "string" },
 					answer: {
 						type: "string",
 						description: "Respuesta con citas inline [norm_id, Artículo N]",
@@ -374,7 +386,14 @@ export async function synthesizeAnswer(opts: {
 						maxItems: 3,
 					},
 				},
-				required: ["answer", "citations", "declined", "tldr", "next_questions"],
+				required: [
+					"checks",
+					"answer",
+					"citations",
+					"declined",
+					"tldr",
+					"next_questions",
+				],
 				additionalProperties: false,
 			},
 		},
@@ -395,12 +414,12 @@ export async function synthesizeAnswer(opts: {
 	};
 }
 
-export function synthesizeStream(opts: {
+export async function* synthesizeStream(opts: {
 	apiKey: string;
 	question: string;
 	evidenceText: string;
 	systemPrompt: string;
-}) {
+}): AsyncGenerator<StreamDelta | StreamDone> {
 	const { question, evidenceText, systemPrompt } = opts;
 	// For NaN backend: use getNanApiKey(). For OpenRouter backend: the stream
 	// caller reads OPENROUTER_API_KEY internally.
@@ -409,7 +428,7 @@ export function synthesizeStream(opts: {
 			? opts.apiKey
 			: (getNanApiKey() ?? opts.apiKey);
 	const streamCaller = getLlmStreamCaller();
-	return streamCaller(apiKey, {
+	const stream = streamCaller(apiKey, {
 		model: SYNTHESIS_MODEL,
 		...(SYNTHESIS_REASONING ? { reasoning: SYNTHESIS_REASONING } : {}),
 		messages: [
@@ -420,9 +439,22 @@ export function synthesizeStream(opts: {
 			},
 		],
 		temperature: 0.2,
-		// Reasoning counts towards the limit, so this leaves room for it.
+		// "checks" counts towards the limit, so this leaves room for it.
 		maxTokens: 4000,
+		jsonSchema: {
+			name: "legal_answer",
+			schema: {
+				type: "object",
+				properties: {
+					checks: { type: "string" },
+					answer: { type: "string" },
+				},
+				required: ["checks", "answer"],
+				additionalProperties: false,
+			},
+		},
 	});
+	yield* answerStream(stream);
 }
 
 // ── Citation verification ──

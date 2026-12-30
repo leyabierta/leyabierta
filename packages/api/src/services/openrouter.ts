@@ -208,7 +208,7 @@ export interface StreamDone {
 
 export async function* callOpenRouterStream(
 	apiKey: string,
-	options: Omit<OpenRouterOptions, "jsonResponse" | "jsonSchema">,
+	options: Omit<OpenRouterOptions, "jsonResponse">,
 ): AsyncGenerator<StreamDelta | StreamDone> {
 	const {
 		model,
@@ -216,6 +216,7 @@ export async function* callOpenRouterStream(
 		temperature = 0.2,
 		maxTokens = 4000,
 		reasoning,
+		jsonSchema,
 	} = options;
 
 	let response: Response | null = null;
@@ -240,6 +241,18 @@ export async function* callOpenRouterStream(
 				stream: true,
 				stream_options: { include_usage: true },
 				...(reasoning ? { reasoning } : {}),
+				...(jsonSchema
+					? {
+							response_format: {
+								type: "json_schema",
+								json_schema: {
+									name: jsonSchema.name,
+									strict: true,
+									schema: jsonSchema.schema,
+								},
+							},
+						}
+					: {}),
 				...openRouterProviderField(),
 			}),
 		});
