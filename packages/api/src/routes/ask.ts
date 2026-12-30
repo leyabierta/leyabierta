@@ -23,7 +23,7 @@ const askBody = t.Object({
 			},
 			{
 				description:
-					'Previous turn of the conversation: its question (`interpretedQuestion` if the reply had one) and its short answer (`tldr`). Lets a follow-up such as "¿Y si es temporal?" be understood.',
+					'Previous turn of the conversation: its question (its `interpretedQuestion` if there was one) and its short answer (`tldr`). Lets a follow-up such as "¿Y si es temporal?" be understood.',
 			},
 		),
 	),
@@ -267,6 +267,10 @@ export function askRoutes(
 									// comments still see byte traffic. Clients ignore unknown
 									// event types per the SSE spec.
 									send(`event: keepalive\ndata: ${JSON.stringify({})}\n\n`);
+								} else if (event.type === "interpreted") {
+									send(
+										`event: interpreted\ndata: ${JSON.stringify({ interpretedQuestion: event.interpretedQuestion })}\n\n`,
+									);
 								} else if (event.type === "progress") {
 									const progressPayload: Record<string, unknown> = {
 										step: event.step,
@@ -279,7 +283,7 @@ export function askRoutes(
 									);
 								} else {
 									send(
-										`event: done\ndata: ${JSON.stringify({ citations: event.citations, meta: event.meta, declined: event.declined, tldr: event.tldr, nextQuestions: event.nextQuestions, suggestedQuestions: event.suggestedQuestions, interpretedQuestion: event.interpretedQuestion })}\n\n`,
+										`event: done\ndata: ${JSON.stringify({ citations: event.citations, meta: event.meta, declined: event.declined, tldr: event.tldr, nextQuestions: event.nextQuestions, suggestedQuestions: event.suggestedQuestions })}\n\n`,
 									);
 								}
 							}

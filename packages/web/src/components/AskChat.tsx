@@ -44,8 +44,6 @@ interface AskResponse {
 	tldr?: string;
 	nextQuestions?: string[];
 	suggestedQuestions?: string[];
-	/** Complete question the API answered, when the typed one was a follow-up. */
-	interpretedQuestion?: string;
 	meta: AskMeta;
 }
 
@@ -154,6 +152,8 @@ export function getProgressLabel(
 export interface Turn {
 	id: string;
 	question: string;
+	/** Complete question the API answers, when the typed one was a follow-up. */
+	interpretedQuestion?: string;
 	response: AskResponse | null;
 	error: string | null;
 	/** "limit" = the question quota was reached (429), shown as a notice. */
@@ -176,13 +176,12 @@ export function previousTurn(
 ): { question: string; answer?: string } | undefined {
 	const last = turns.findLast((t) => !t.error && t.response?.meta.model);
 	if (!last?.response) return undefined;
-	const { interpretedQuestion, tldr } = last.response;
 	return {
-		question: (interpretedQuestion ?? last.question).slice(
+		question: (last.interpretedQuestion ?? last.question).slice(
 			0,
 			MAX_PREVIOUS_QUESTION,
 		),
-		answer: tldr?.slice(0, MAX_PREVIOUS_ANSWER) || undefined,
+		answer: last.response.tldr?.slice(0, MAX_PREVIOUS_ANSWER) || undefined,
 	};
 }
 
@@ -1066,6 +1065,15 @@ export default function AskChat() {
 					} catch {
 						/* ignore malformed quota events */
 					}
+				} else if (sseEvent.event === "interpreted") {
+					const { interpretedQuestion } = JSON.parse(sseEvent.data) as {
+						interpretedQuestion: string;
+					};
+					setTurns((prev) =>
+						prev.map((t) =>
+							t.id === turnId ? { ...t, interpretedQuestion } : t,
+						),
+					);
 				} else if (sseEvent.event === "progress") {
 					try {
 						const progress = JSON.parse(sseEvent.data) as {
@@ -1117,7 +1125,6 @@ export default function AskChat() {
 						tldr?: string;
 						nextQuestions?: string[];
 						suggestedQuestions?: string[];
-						interpretedQuestion?: string;
 					};
 					setTurns((prev) => {
 						const updated = [...prev];
@@ -1132,7 +1139,6 @@ export default function AskChat() {
 									tldr: done.tldr,
 									nextQuestions: done.nextQuestions,
 									suggestedQuestions: done.suggestedQuestions,
-									interpretedQuestion: done.interpretedQuestion,
 									meta: done.meta,
 								},
 							};
@@ -1223,6 +1229,11 @@ export default function AskChat() {
 								<span className="ask-turn-label">Tu pregunta</span>
 								<p>{turn.question}</p>
 							</div>
+							{turn.interpretedQuestion && (
+								<p className="ask-turn-understood">
+									Hemos entendido: {turn.interpretedQuestion}
+								</p>
+							)}
 
 							{turn.response &&
 								(turn.response.answer || turn.response.declined) && (

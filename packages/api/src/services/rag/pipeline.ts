@@ -426,6 +426,7 @@ export class RagPipeline {
 	async *askStream(asked: AskRequest): AsyncGenerator<
 		| { type: "chunk"; text: string }
 		| { type: "keepalive" }
+		| { type: "interpreted"; interpretedQuestion: string }
 		| ({ type: "progress" } & ProgressEventPayload)
 		| {
 				type: "done";
@@ -435,7 +436,6 @@ export class RagPipeline {
 				tldr?: string;
 				nextQuestions?: string[];
 				suggestedQuestions?: string[];
-				interpretedQuestion?: string;
 		  }
 	> {
 		const start = Date.now();
@@ -453,6 +453,9 @@ export class RagPipeline {
 
 			const understood = await this.understand(asked);
 			const { request, interpretedQuestion } = understood;
+			// Sent before the search, so that a wrong reading shows at once.
+			if (interpretedQuestion)
+				yield { type: "interpreted", interpretedQuestion };
 
 			// Buffer for `progress` events emitted from inside runRetrievalCore.
 			// Each one wakes the loop below so the client sees it at once.
@@ -528,7 +531,6 @@ export class RagPipeline {
 					meta,
 					declined: true,
 					suggestedQuestions: declinedSuggestedQuestions,
-					interpretedQuestion,
 				};
 				try {
 					this.insertAskLogStmt.run(
@@ -730,7 +732,6 @@ export class RagPipeline {
 				declined,
 				tldr,
 				nextQuestions,
-				interpretedQuestion,
 			};
 		} catch (err) {
 			trace.end({

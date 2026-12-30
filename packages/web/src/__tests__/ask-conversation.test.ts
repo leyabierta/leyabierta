@@ -49,7 +49,9 @@ describe("what a follow-up carries", () => {
 
 	test("the complete question when the last one was a follow-up too", () => {
 		expect(
-			previousTurn([turn("¿Y yo?", { interpretedQuestion: "¿Y si soy yo?" })]),
+			previousTurn([
+				turn("¿Y yo?", {}, { interpretedQuestion: "¿Y si soy yo?" }),
+			]),
 		).toEqual({ question: "¿Y si soy yo?", answer: undefined });
 	});
 
