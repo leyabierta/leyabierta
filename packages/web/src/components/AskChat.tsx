@@ -1375,7 +1375,7 @@ export default function AskChat() {
 													{turn.response.answer ? (
 														<AnswerWithCitations
 															text={turn.response.answer}
-															citations={[]}
+															citations={turn.response.citations}
 															streaming={false}
 														/>
 													) : (

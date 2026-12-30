@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import AskChat from "../components/AskChat.tsx";
 import { type Citation, renderMarkdownWithCitations } from "../lib/citations";
 
 const cite = (article: string, extra: Partial<Citation> = {}): Citation => ({
@@ -41,4 +42,40 @@ describe("citations in the answer", () => {
 		expect(links(out)).toEqual([]);
 		expect(out).toContain("[BOE-A-2000-323, Artículo 9]");
 	});
+});
+
+test("a declined answer links its citations and shows no list of sources", () => {
+	const saved = [
+		{
+			id: "1",
+			question: "¿Quién hereda?",
+			error: null,
+			response: {
+				answer: "Esa ley no lo dice [BOE-A-2000-323, Artículo 556].",
+				citations: [cite("Artículo 556")],
+				declined: true,
+				meta: {
+					articlesRetrieved: 1,
+					temporalEnriched: false,
+					latencyMs: 1,
+					model: "m",
+				},
+			},
+		},
+	];
+	const before = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+	Object.defineProperty(globalThis, "sessionStorage", {
+		configurable: true,
+		value: { getItem: () => JSON.stringify(saved) },
+	});
+	try {
+		const out = renderToStaticMarkup(<AskChat />);
+		expect(out).toContain("No puedo darte una respuesta fiable");
+		expect(links(out)).toContain("/leyes/BOE-A-2000-323/texto/#articulo-556");
+		expect(out).not.toContain("[BOE");
+		expect(out).not.toContain("Fuentes citadas");
+	} finally {
+		if (before) Object.defineProperty(globalThis, "sessionStorage", before);
+		else Reflect.deleteProperty(globalThis, "sessionStorage");
+	}
 });
