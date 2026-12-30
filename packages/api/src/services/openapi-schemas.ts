@@ -564,6 +564,22 @@ export const RESPONSE_SCHEMAS: Record<
 				days_since_last_reform: { type: "integer", nullable: true },
 				last_sync: { type: "string", nullable: true },
 				last_sync_source: { type: "string", nullable: true },
+				pipeline: {
+					type: "object",
+					properties: {
+						last_watch_at: { type: "string", nullable: true },
+						last_nightly_at: { type: "string", nullable: true },
+						last_alert: {
+							type: "object",
+							nullable: true,
+							properties: {
+								title: { type: "string" },
+								at: { type: "string" },
+							},
+						},
+					},
+				},
+				recent_laws_without_summary: { type: "integer" },
 				ai_stages: {
 					type: "object",
 					description:

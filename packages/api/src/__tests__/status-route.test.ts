@@ -4,7 +4,7 @@
 
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSchema } from "@leyabierta/pipeline";
@@ -88,6 +88,52 @@ describe("GET /v1/status", () => {
 			"proposals",
 			"rerank",
 		]);
+	});
+
+	test("pipeline health is null until the server's cron has written it", async () => {
+		const body = (await (await request("/v1/status")).json()) as {
+			pipeline: unknown;
+		};
+		expect(body.pipeline).toEqual({
+			last_watch_at: null,
+			last_nightly_at: null,
+			last_alert: null,
+		});
+	});
+
+	test("reports the last runs and the last alert", async () => {
+		const at = "2026-12-30T07:53:13Z";
+		writeFileSync(
+			join(dataDir, "watch-state.json"),
+			JSON.stringify({ lastCheckAt: at }),
+		);
+		writeFileSync(join(dataDir, "pipeline-last-nightly"), `${at}\n`);
+		writeFileSync(
+			join(dataDir, "pipeline-last-alert"),
+			`${at} leyabierta AI step failed: Citizen tags\n`,
+		);
+		const body = (await (await request("/v1/status")).json()) as {
+			pipeline: unknown;
+		};
+		expect(body.pipeline).toEqual({
+			last_watch_at: at,
+			last_nightly_at: at,
+			last_alert: { at, title: "leyabierta AI step failed: Citizen tags" },
+		});
+	});
+
+	test("counts recent laws without a summary, not old ones", () => {
+		const insert = db.prepare(
+			`INSERT INTO norms (id, title, short_title, country, rank, published_at, updated_at, status, department, source_url, citizen_summary)
+			 VALUES (?, 't', 't', 'es', 'ley', ?, '2026-12-01', 'vigente', '', '', ?)`,
+		);
+		insert.run("BOE-A-2026-1", "2026-12-20", "");
+		insert.run("BOE-A-2026-2", "2026-12-20", "Resumen.");
+		insert.run("BOE-A-2026-3", "2026-01-20", "");
+		const status = new StatusService(db, dataDir).getStatus(
+			new Date("2026-12-30T12:00:00Z"),
+		);
+		expect(status.recent_laws_without_summary).toBe(1);
 	});
 
 	test("sets a 5-minute edge cache header", async () => {

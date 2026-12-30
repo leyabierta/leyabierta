@@ -23,6 +23,7 @@ const SCRIPT = join(import.meta.dir, "..", "daily-pipeline.sh");
 
 const FAKE_DOCKER = `#!/bin/bash
 echo "$*" >> "$DOCKER_LOG"
+case "$*" in *pipeline-last-*) echo "\${@: -1} $(cat)" >> "$DOCKER_LOG.health" ;; esac
 case "$*" in
   *"boe-watch check"*)
     if [ -n "\${CHECK_FAIL:-}" ]; then exit 1; fi
@@ -95,6 +96,11 @@ const calls = () =>
 		.split("\n")
 		.filter(Boolean)
 		.map((l) => l.replace(/^exec (-e \S+ )?test-api /, ""));
+/** Notes left for GET /v1/status, as "file text". */
+const health = () =>
+	existsSync(`${dockerLog}.health`)
+		? readFileSync(`${dockerLog}.health`, "utf8").trim().split("\n")
+		: [];
 const logText = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
 
 const CHANGED = JSON.stringify({
@@ -172,6 +178,10 @@ describe("--watch", () => {
 		expect(code).toBe(3);
 		expect(calls().some((l) => l.includes("boe-watch commit"))).toBe(false);
 		expect(logText()).toContain("watch (fast pass) aborted early");
+		expect(health()).toHaveLength(1);
+		expect(health()[0]).toMatch(
+			/^pipeline-last-alert \d{4}-\d\d-\d\dT\S+Z leyabierta watch \(fast pass\) aborted$/,
+		);
 	});
 
 	test("should-push true: pushes leyes then records it", () => {
@@ -210,6 +220,15 @@ describe("nightly run", () => {
 		const code = run({ FAKE_FLOCK_BUSY: "1", LOG: logNightly }, []);
 		expect(code).toBe(1);
 		expect(readFileSync(logNightly, "utf8")).toContain("nightly run skipped");
+		expect(health()[0]).toContain("daily pipeline skipped");
+	});
+
+	test("a full run notes when it finished", () => {
+		const logNightly = join(dir, "logs", "daily-pipeline.log");
+		expect(run({ LOG: logNightly }, [])).toBe(0);
+		expect(readFileSync(logNightly, "utf8")).toContain("pipeline completed");
+		expect(health()).toHaveLength(1);
+		expect(health()[0]).toMatch(/^pipeline-last-nightly \d{4}-\d\d-\d\dT\S+Z$/);
 	});
 });
 
