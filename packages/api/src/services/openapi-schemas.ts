@@ -583,7 +583,7 @@ export const RESPONSE_SCHEMAS: Record<
 				ai_stages: {
 					type: "object",
 					description:
-						"Per AI stage: analyzer, embedding, proposals and rerank.",
+						"Per AI stage: analyzer, embedding, follow_up, proposals and rerank.",
 					additionalProperties: {
 						type: "object",
 						properties: {
@@ -623,6 +623,11 @@ export const RESPONSE_SCHEMAS: Record<
 					tldr: { type: "string" },
 					nextQuestions: { type: "array", items: { type: "string" } },
 					suggestedQuestions: { type: "array", items: { type: "string" } },
+					interpretedQuestion: {
+						type: "string",
+						description:
+							"Complete question that was answered, when the one sent relied on `previous`.",
+					},
 					meta: {
 						type: "object",
 						properties: {

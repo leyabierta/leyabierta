@@ -85,6 +85,7 @@ describe("GET /v1/status", () => {
 		expect(Object.keys(body.ai_stages).sort()).toEqual([
 			"analyzer",
 			"embedding",
+			"follow_up",
 			"proposals",
 			"rerank",
 		]);

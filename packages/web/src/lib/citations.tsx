@@ -320,6 +320,33 @@ function domToReact(
 }
 
 /**
+ * Text of an answer that is still being written, ready to render. Its citations
+ * arrive at the end, so each one shows the articles it will link to instead of
+ * its code, and a citation or a mark that is only half written waits.
+ */
+export function streamingText(text: string): string {
+	let out = "";
+	let from = 0;
+	for (const { index, length, refs } of parseInlineCitations(text)) {
+		out += text.slice(from, index) + refs.map((r) => r.article).join(", ");
+		from = index + length;
+	}
+	out += text.slice(from);
+	out = out
+		.replace(/\[[^\]]*$/, "")
+		.replace(/\*+$/, "")
+		// A last line with only "-", "2." or "##" would turn into a heading or an
+		// empty item for a moment.
+		.replace(/(^|\n)[ \t]*(?:[-*+#]+|\d+\.?)[ \t]*$/, "$1")
+		.trimEnd();
+	// Close what the last line leaves open, so its marks never show.
+	const line = out.slice(out.lastIndexOf("\n") + 1).replace(/^\s*\*\s/, "");
+	const bold = line.split("**").length % 2 === 0 ? "**" : "";
+	const italic = line.replaceAll("**", "").split("*").length % 2 === 0;
+	return out + (italic ? "*" : "") + bold;
+}
+
+/**
  * Render markdown with citations converted to interactive React components.
  *
  * @param text - Markdown text to render

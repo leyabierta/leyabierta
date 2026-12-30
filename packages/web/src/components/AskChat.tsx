@@ -20,6 +20,7 @@ import {
 	type Citation,
 	citationHref,
 	renderMarkdownWithCitations,
+	streamingText,
 	TextWithCitations,
 } from "../lib/citations";
 
@@ -43,6 +44,8 @@ interface AskResponse {
 	tldr?: string;
 	nextQuestions?: string[];
 	suggestedQuestions?: string[];
+	/** Complete question the API answered, when the typed one was a follow-up. */
+	interpretedQuestion?: string;
 	meta: AskMeta;
 }
 
@@ -148,7 +151,7 @@ export function getProgressLabel(
 	return "Redactando la respuesta";
 }
 
-interface Turn {
+export interface Turn {
 	id: string;
 	question: string;
 	response: AskResponse | null;
@@ -157,6 +160,30 @@ interface Turn {
 	errorKind?: "limit";
 	currentStep?: ProgressStep;
 	progressMeta?: Partial<Record<ProgressStep, ProgressMeta>>;
+}
+
+/** Limits of `previous` in POST /v1/ask/stream. */
+const MAX_PREVIOUS_QUESTION = 1000;
+const MAX_PREVIOUS_ANSWER = 500;
+
+/**
+ * What the API needs to understand a follow-up: the last answered question and
+ * its short answer, never the whole conversation. `meta.model` is empty until
+ * an answer is complete.
+ */
+export function previousTurn(
+	turns: Turn[],
+): { question: string; answer?: string } | undefined {
+	const last = turns.findLast((t) => !t.error && t.response?.meta.model);
+	if (!last?.response) return undefined;
+	const { interpretedQuestion, tldr } = last.response;
+	return {
+		question: (interpretedQuestion ?? last.question).slice(
+			0,
+			MAX_PREVIOUS_QUESTION,
+		),
+		answer: tldr?.slice(0, MAX_PREVIOUS_ANSWER) || undefined,
+	};
 }
 
 const API_BASE =
@@ -304,22 +331,10 @@ function AnswerWithCitations({
 	citations: Citation[];
 	streaming?: boolean;
 }) {
-	// During streaming, skip the expensive markdown parse + DOMParser round-trip.
-	// Citations aren't available yet (they arrive with the `done` event), so we
-	// just render plain paragraphs split by newline.
-	if (streaming) {
-		return (
-			<>
-				{text.split("\n").map((line) => (
-					<p key={line || "empty"} className="ask-answer-paragraph">
-						{line}
-					</p>
-				))}
-			</>
-		);
-	}
-
-	return renderMarkdownWithCitations(text, citations);
+	return renderMarkdownWithCitations(
+		streaming ? streamingText(text) : text,
+		citations,
+	);
 }
 
 // ── SSE parsing ──
@@ -960,7 +975,10 @@ export default function AskChat() {
 			const res = await fetch(`${API_BASE}/v1/ask/stream`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ question: text }),
+				body: JSON.stringify({
+					question: text,
+					previous: previousTurn(turns),
+				}),
 				signal: controller.signal,
 			});
 
@@ -1098,6 +1116,7 @@ export default function AskChat() {
 						tldr?: string;
 						nextQuestions?: string[];
 						suggestedQuestions?: string[];
+						interpretedQuestion?: string;
 					};
 					setTurns((prev) => {
 						const updated = [...prev];
@@ -1112,6 +1131,7 @@ export default function AskChat() {
 									tldr: done.tldr,
 									nextQuestions: done.nextQuestions,
 									suggestedQuestions: done.suggestedQuestions,
+									interpretedQuestion: done.interpretedQuestion,
 									meta: done.meta,
 								},
 							};

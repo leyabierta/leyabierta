@@ -7,7 +7,8 @@
  * Holds codes and timestamps only, never question text. Resets on restart.
  */
 
-export type AiStage = "analyzer" | "embedding" | "proposals" | "rerank";
+export type AiStage =
+	"analyzer" | "embedding" | "follow_up" | "proposals" | "rerank";
 
 export interface AiStageHealth {
 	/** True from a refused request until the next successful one. */
@@ -29,6 +30,7 @@ const healthy = (): AiStageHealth => ({
 const stages: Record<AiStage, AiStageHealth> = {
 	analyzer: healthy(),
 	embedding: healthy(),
+	follow_up: healthy(),
 	proposals: healthy(),
 	rerank: healthy(),
 };
@@ -58,6 +60,7 @@ export function aiStagesHealth(): Record<AiStage, AiStageHealth> {
 	return {
 		analyzer: { ...stages.analyzer },
 		embedding: { ...stages.embedding },
+		follow_up: { ...stages.follow_up },
 		proposals: { ...stages.proposals },
 		rerank: { ...stages.rerank },
 	};
