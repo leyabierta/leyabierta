@@ -201,9 +201,12 @@ Citation-grounded legal Q&A. Citizens ask plain-language questions, the system r
 1. **Query analysis** — LLM extracts keywords, materias, jurisdiction, temporal intent, named-law hints
 2. **Hybrid retrieval** — Vector search (cosine similarity) + BM25 (article-level FTS), fused with Reciprocal Rank Fusion (RRF), plus collection density and recency signals
 3. **Reranking** — listwise LLM rerank (`openai/gpt-6-luna` via OpenRouter, `llm-rerank.ts`) narrows from ~80 candidates to 15 (passthrough of the fused order if the rerank call fails)
-4. **Temporal enrichment** — Version history headers injected for time-sensitive questions
-5. **Synthesis** — LLM generates answer with inline citations `[BOE-A-XXXX-XXXX, Artículo N]`
-6. **Citation verification** — Post-hoc check that every citation maps to a real article
+4. **Support articles** — a second evidence block next to the 15, with its own token budget (`support-articles.ts`). Search finds articles that sound like the question; the one that decides it often sounds nothing like it (general limitation period, costs, appeal deadline). Two sources: articles the model **proposes** by law and number, in parallel with the search (`proposed-articles.ts`), and the **neighbours** (±2) of the 5 best results. A proposal is only a lead: it is looked up in the database and dropped if it does not exist, so the model never supplies legal text. A law of a community counts only if it is the person's own or the proposal names the community. If the call fails or is late, the answer goes on without proposals (stage `proposals` in `ai_stages`)
+5. **Temporal enrichment** — Version history headers injected for time-sensitive questions
+6. **Synthesis** — LLM generates answer with inline citations `[BOE-A-XXXX-XXXX, Artículo N]`. A line before the question lists the proposed articles whose text is in the evidence
+7. **Citation verification** — Post-hoc check that every citation maps to a real article
+
+**One citation reader.** `parseInlineCitations` (`packages/shared/src/inline-citations.ts`) is used by the API (verification) and the web (links). Models write "Art 1964", "Artículos 556 y 518", numbers in words, or several laws in one bracket: teach the shared reader, never one side only. Compare article numbers with `article-number.ts`, not by text prefix ("Artículo 2" is not "Artículo 24").
 
 **Models (prod default — OpenRouter):**
 
@@ -215,6 +218,7 @@ The NaN provider (`api.nan.builders`, `NAN_API_KEY`) that served the stack until
 |---|---|---|
 | Embeddings | `qwen/qwen3-embedding-8b` (4096 dims) | — (fixed: must match the stored vectors) |
 | Query analyzer (+ auxiliary calls: streaming tldr/next questions, declined suggestions) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `OPENROUTER_LLM_MODEL` |
+| Proposed articles | same model, reasoning `{effort: "low"}`, required tool call | `OPENROUTER_LLM_MODEL` |
 | Per-article citizen summaries (lazy route + RAG background fill; also the daily cron) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `ARTICLE_SUMMARIES_MODEL` |
 | Reranker | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` (LLM listwise rerank) | `RERANK_BACKEND` (`llm`/`none`/`cohere-or`), `OPENROUTER_RERANK_LLM_MODEL` |
 | Synthesis (JSON + streaming; `meta.model`) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `OPENROUTER_SYNTHESIS_MODEL`, `OPENROUTER_SYNTHESIS_REASONING` (`minimal`/`low`/`medium`/`high`/`none`/`default`; default `minimal` for `openai/*`, nothing otherwise; `default` omits the field, which on gpt-6-luna means reasoning at `medium`) |
@@ -335,6 +339,8 @@ See DEPLOY.md.
 - `embeddings.ts` — vector search, embedding generation, SQLite store
 - `blocks-fts.ts` — BM25 article-level search
 - `reranker.ts` / `llm-rerank.ts` — reranking (LLM listwise by default)
+- `support-articles.ts` / `proposed-articles.ts` — neighbours and articles named by the model
+- `article-number.ts` — reads and compares article numbers (words, apartados, "bis")
 - `temporal.ts` — version history enrichment
 - `subchunk.ts` — article sub-chunking by apartados
 - `tracing.ts` — Opik observability integration (shared by RAG and hybrid search)

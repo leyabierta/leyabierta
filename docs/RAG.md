@@ -12,6 +12,8 @@ Principio fundamental: **"El LLM es un sintetizador, no un adjudicador."** Si la
 
 ## Arquitectura
 
+> El diagrama y las etapas describen el diseño inicial. Los modelos y las etapas actuales están en `CLAUDE.md` («RAG Pipeline»). El cambio más importante desde entonces son los [artículos de apoyo](#artículos-de-apoyo).
+
 ```
 Pregunta del ciudadano
         |
@@ -97,6 +99,15 @@ Pregunta del ciudadano
 - **Article type penalty**: disposiciones transitorias (0.3x), derogatorias (0.1x), finales (0.5x), adicionales (0.7x)
 
 **4. Evidence Build.** Los artículos se ordenan en 3 niveles antes de entregarselos al LLM: ley general estatal primero, ley sectorial/reglamentaria segundo, ley autonomica tercero, leyes modificadoras al final. El primer artículo lleva una marca especial `>>> artículo PRINCIPAL <<<` para reforzar la primacy bias del LLM.
+
+#### Artículos de apoyo
+
+La búsqueda encuentra artículos que se parecen a la pregunta, pero el que la resuelve a menudo no se le parece. «¿Hasta cuándo puedo reclamar un dinero que me deben?» suele depender del plazo general del artículo 1964 del Código Civil, que habla de «acciones personales» y no de dinero ni de deudas. Por eso, junto a los 15 artículos, el LLM recibe un segundo bloque con:
+
+- **Artículos propuestos** (`proposed-articles.ts`): mientras se busca, un LLM dice qué artículos resolverían la pregunta (ley y número). Solo es una pista: cada uno se busca en la base de datos y, si no existe, se descarta. El texto siempre sale del BOE, nunca del modelo.
+- **Artículos vecinos** (`support-articles.ts`): los dos anteriores y los dos siguientes de los cinco mejores resultados. Las excepciones y los plazos suelen estar al lado.
+
+Si la propuesta falla, la respuesta sigue adelante sin ella.
 
 **5. Synthesis.** El LLM (Gemini 2.5 Flash Lite) genera la respuesta en lenguaje ciudadano con citas inline. El prompt le indica que es un sintetizador — no interpreta, no juzga, no usa su conocimiento de entrenamiento para cifras o plazos.
 
@@ -325,9 +336,13 @@ Free tier de 1,000 requests/mes. Calidad de reranking comparable a cross-encoder
 | `src/services/rag/embeddings.ts` | Búsqueda vectorial, generación de embeddings, store SQLite |
 | `src/services/rag/blocks-fts.ts` | Búsqueda BM25 a nivel de artículo |
 | `src/services/rag/reranker.ts` | Cohere Rerank / fallback LLM |
+| `src/services/rag/support-articles.ts` | Artículos de apoyo: vecinos y propuestos |
+| `src/services/rag/proposed-articles.ts` | Pide artículos al LLM y los busca en la base de datos |
+| `src/services/rag/article-number.ts` | Lee y compara números de artículo |
 | `src/services/rag/temporal.ts` | Enriquecimiento temporal (historial de versiones) |
 | `src/services/rag/subchunk.ts` | Sub-chunking de artículos largos por apartados |
 | `src/services/rag/rrf.ts` | Reciprocal Rank Fusión |
+| `packages/shared/src/inline-citations.ts` | Lee las citas de una respuesta (API y web) |
 | `src/services/rag/jurisdiction.ts` | Resolución de jurisdicción (es, es-ct, es-pv...) |
 | `research/contextual-enrichment-apply.ts` | Script de enriquecimiento contextual |
 | `research/contextual-enrichment-restore.ts` | Restaurar embeddings originales |

@@ -132,8 +132,12 @@ export function resetBlocksFtsCaches(): void {
 function getTotalDocs(db: Database): number {
 	if (totalDocsCache !== null) return totalDocsCache;
 	try {
+		// FTS5's own one-small-row-per-article table: counting blocks_fts itself
+		// reads every article's text, which takes seconds after a restart.
 		const row = db
-			.query<{ cnt: number }, []>("SELECT count(*) as cnt FROM blocks_fts")
+			.query<{ cnt: number }, []>(
+				"SELECT count(*) as cnt FROM blocks_fts_docsize",
+			)
 			.get();
 		totalDocsCache = row?.cnt ?? 0;
 	} catch {

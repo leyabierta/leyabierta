@@ -5,6 +5,8 @@
  *   - `analyzer.ts`      query intent + helpers
  *   - `bm25-dispatch.ts` 5-stage BM25 fan-out
  *   - `retrieval.ts`     `runRetrievalCore` (vector || BM25, fuse, rerank)
+ *   - `proposed-articles.ts` articles the model names, checked in the DB
+ *   - `support-articles.ts`  those plus the neighbours of the best ones
  *   - `synthesis.ts`     prompts, evidence builder, JSON + streaming synth,
  *                        citation verification, citizen-summary backfill
  *
@@ -14,6 +16,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { parseInlineCitations } from "../../../../shared/src/inline-citations.ts";
 import { CitizenSummaryService } from "../citizen-summary.ts";
 import {
 	bm25HybridSearch,
@@ -23,6 +26,11 @@ import {
 import { getEmbeddedNormIds, getEmbeddingCount } from "./embeddings.ts";
 import { JURISDICTION_NAMES } from "./jurisdiction.ts";
 import {
+	NO_PROPOSALS,
+	PROPOSALS_GRACE_MS,
+	proposeArticles,
+} from "./proposed-articles.ts";
+import {
 	EMBEDDING_MODEL_KEY,
 	LOW_CONFIDENCE_THRESHOLD,
 	type ProgressEventPayload,
@@ -30,13 +38,13 @@ import {
 	runRetrievalCore,
 	TOP_K,
 } from "./retrieval.ts";
+import { findSupportArticles } from "./support-articles.ts";
 import {
 	buildEvidence,
 	type Citation,
 	generateDeclinedSuggestions,
 	generateMissingSummaries,
 	generatePostSynthExtras,
-	INLINE_CITE_PATTERN,
 	SYNTHESIS_MODEL,
 	synthesizeAnswer,
 	synthesizeStream,
@@ -218,15 +226,7 @@ export class RagPipeline {
 			_tokensOut?: number;
 		}
 	> {
-		const retrieval = await runRetrievalCore({
-			db: this.db,
-			apiKey: this.apiKey,
-			question: request.question,
-			requestJurisdiction: request.jurisdiction,
-			embeddedNormIds: this.getEmbeddedNormIdsCached(),
-			vectorIndex: await this.getVectorIndex(),
-			trace,
-		});
+		const retrieval = await this.retrieve(request, trace);
 
 		const totalCost = retrieval.cost.analyze + retrieval.cost.embedding;
 		const totalIn = retrieval.tokens.analyzeIn + retrieval.tokens.embedding;
@@ -273,12 +273,15 @@ export class RagPipeline {
 			return result;
 		}
 
-		const { articles, useTemporal, bestScore } = retrieval;
+		const { useTemporal, bestScore } = retrieval;
+		const articles = [...retrieval.articles, ...retrieval.support];
 
 		// Build evidence + synthesise (JSON mode).
 		const { evidenceText, systemPrompt } = buildEvidence({
 			db: this.db,
-			articles,
+			articles: retrieval.articles,
+			support: retrieval.support,
+			key: retrieval.key,
 			useTemporal,
 			streaming: false,
 		});
@@ -341,9 +344,7 @@ export class RagPipeline {
 		}
 
 		// Citation completeness signal (inline norm+article vs bare article ref).
-		// Reuse the exported INLINE_CITE_PATTERN so completeness scoring and
-		// streaming-citation extraction can't silently diverge.
-		const inlineCites = [...finalAnswer.matchAll(INLINE_CITE_PATTERN)];
+		const inlineCites = parseInlineCitations(finalAnswer);
 		const bareArticlePattern =
 			/(?<!\[[A-Z]{2,5}-[A-Za-z]-\d{4}-\d+,\s*)(?:artículo|art\.)\s+\d+/gi;
 		const bareCites = [...finalAnswer.matchAll(bareArticlePattern)];
@@ -449,17 +450,8 @@ export class RagPipeline {
 			// Cloudflare Tunnel idle timeout. Interleave keepalive events every
 			// 10s so the route handler can flush an SSE comment and the proxy
 			// keeps the connection open.
-			const retrievalPromise = runRetrievalCore({
-				db: this.db,
-				apiKey: this.apiKey,
-				question: request.question,
-				requestJurisdiction: request.jurisdiction,
-				embeddedNormIds: this.getEmbeddedNormIdsCached(),
-				vectorIndex: await this.getVectorIndex(),
-				trace,
-				onProgress: (payload) => {
-					progressBuffer.push(payload);
-				},
+			const retrievalPromise = this.retrieve(request, trace, (payload) => {
+				progressBuffer.push(payload);
 			});
 			let retrievalDone = false;
 			retrievalPromise.finally(() => {
@@ -556,7 +548,8 @@ export class RagPipeline {
 				return;
 			}
 
-			const { articles, useTemporal, bestScore, analyzed } = retrieval;
+			const { useTemporal, bestScore, analyzed } = retrieval;
+			const articles = [...retrieval.articles, ...retrieval.support];
 
 			// Emit enriched "analyzing" retroactively now that we have the analyzed
 			// query metadata (jurisdiction + materias). The client updates the label
@@ -593,7 +586,9 @@ export class RagPipeline {
 
 			const { evidenceText, systemPrompt } = buildEvidence({
 				db: this.db,
-				articles,
+				articles: retrieval.articles,
+				support: retrieval.support,
+				key: retrieval.key,
 				useTemporal,
 				streaming: true,
 			});
@@ -627,10 +622,9 @@ export class RagPipeline {
 			}
 
 			// Parse citations from the accumulated text
-			const rawCitations: Array<{ normId: string; articleTitle: string }> = [];
-			for (const match of fullText.matchAll(INLINE_CITE_PATTERN)) {
-				rawCitations.push({ normId: match[1]!, articleTitle: match[2]! });
-			}
+			const rawCitations = parseInlineCitations(fullText).flatMap((c) =>
+				c.refs.map((r) => ({ normId: r.normId, articleTitle: r.article })),
+			);
 
 			const seen = new Set<string>();
 			const uniqueCitations = rawCitations.filter((c) => {
@@ -770,6 +764,49 @@ export class RagPipeline {
 	// ── Internals ──
 
 	/**
+	 * Search plus the supporting articles: the ones the model proposes by name
+	 * (asked while the search runs) and the neighbours of the best ones.
+	 */
+	private async retrieve(
+		request: AskRequest,
+		trace: RagTrace,
+		onProgress?: (payload: ProgressEventPayload) => void,
+	) {
+		const proposing = proposeArticles(this.apiKey, request.question);
+		const retrieval = await runRetrievalCore({
+			db: this.db,
+			apiKey: this.apiKey,
+			question: request.question,
+			requestJurisdiction: request.jurisdiction,
+			embeddedNormIds: this.getEmbeddedNormIdsCached(),
+			vectorIndex: await this.getVectorIndex(),
+			trace,
+			onProgress,
+		});
+		if (retrieval.type === "early") return retrieval;
+
+		const { proposals, cost, tokensIn, tokensOut } = await Promise.race([
+			proposing,
+			Bun.sleep(PROPOSALS_GRACE_MS).then(() => NO_PROPOSALS),
+		]);
+		return {
+			...retrieval,
+			...findSupportArticles(
+				this.db,
+				retrieval.articles,
+				proposals,
+				retrieval.analyzed.jurisdiction,
+			),
+			cost: { ...retrieval.cost, analyze: retrieval.cost.analyze + cost },
+			tokens: {
+				...retrieval.tokens,
+				analyzeIn: retrieval.tokens.analyzeIn + tokensIn,
+				analyzeOut: retrieval.tokens.analyzeOut + tokensOut,
+			},
+		};
+	}
+
+	/**
 	 * Ensure the flat binary vector index exists and is up to date.
 	 * Built once from SQLite on first request (~30s) and shared
 	 * process-wide via `getSharedVectorIndex` so `/v1/laws` (hybrid search)
@@ -844,15 +881,7 @@ export class RagPipeline {
 			model: "eval-retrieval-only",
 		});
 		try {
-			const retrieval = await runRetrievalCore({
-				db: this.db,
-				apiKey: this.apiKey,
-				question: request.question,
-				requestJurisdiction: request.jurisdiction,
-				embeddedNormIds: this.getEmbeddedNormIdsCached(),
-				vectorIndex: await this.getVectorIndex(),
-				trace,
-			});
+			const retrieval = await this.retrieve(request, trace);
 			if (retrieval.type === "early") {
 				return {
 					type: "early",
@@ -863,12 +892,14 @@ export class RagPipeline {
 			const { evidenceText, systemPrompt } = buildEvidence({
 				db: this.db,
 				articles: retrieval.articles,
+				support: retrieval.support,
+				key: retrieval.key,
 				useTemporal: retrieval.useTemporal,
 				streaming: true,
 			});
 			return {
 				type: "ready",
-				articles: retrieval.articles,
+				articles: [...retrieval.articles, ...retrieval.support],
 				evidenceText,
 				systemPrompt,
 				bestScore: retrieval.bestScore,

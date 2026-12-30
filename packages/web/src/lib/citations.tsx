@@ -7,6 +7,10 @@
 
 import MarkdownIt from "markdown-it";
 import type { ReactNode } from "react";
+import {
+	parseInlineCitations,
+	splitArticles,
+} from "../../../shared/src/inline-citations.ts";
 import { boeUrl, lawTextPath } from "./law-labels";
 
 const md = new MarkdownIt({ html: false, breaks: true, linkify: false });
@@ -34,12 +38,6 @@ export interface Citation {
 }
 
 /**
- * Citation pattern regex: [BOE-A-XXXX-XXXX, Artículo N] or similar.
- */
-const CITE_PATTERN =
-	/\[([A-Z]{2,5}-[A-Za-z]-\d{4}-\d+),\s*(Art(?:ículo|\.)\s*\d+(?:\.\d+)?(?:\s*(?:bis|ter|quater|quinquies|sexies|septies))?[^[\]]*?)\]/g;
-
-/**
  * Build a nested Map for fast citation lookup by norm ID and article title.
  *
  * @param citations - Array of citations to index
@@ -51,7 +49,9 @@ export function buildCitationMap(
 	const map = new Map<string, Map<string, Citation>>();
 	for (const c of citations) {
 		if (!map.has(c.normId)) map.set(c.normId, new Map());
-		map.get(c.normId)!.set(c.articleTitle.toLowerCase(), c);
+		// Same label as the inline reference, also for turns saved earlier.
+		const label = splitArticles(c.articleTitle)[0] ?? c.articleTitle;
+		map.get(c.normId)!.set(label.toLowerCase(), c);
 	}
 	return map;
 }
@@ -96,6 +96,66 @@ export function TextWithCitations({
 	return <>{rendered}</>;
 }
 
+/** One cited article: a link to its text with a tooltip. */
+function CitationLink({
+	citation,
+	label,
+}: {
+	citation: Citation;
+	label: string;
+}) {
+	const link = citationHref(citation);
+	return (
+		<span className="ask-cite-wrapper">
+			<a
+				href={link.href}
+				target={link.external ? "_blank" : undefined}
+				rel={link.external ? "noopener noreferrer" : undefined}
+				className={`ask-cite-link${citation.verified === false ? " ask-cite-approx" : ""}`}
+				title={
+					citation.verified === false ? "Referencia aproximada" : undefined
+				}
+			>
+				{label}
+				{link.external && (
+					<svg
+						className="ask-cite-icon"
+						width="12"
+						height="12"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="2.5"
+						strokeLinecap="round"
+						strokeLinejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+						<polyline points="15 3 21 3 21 9" />
+						<line x1="10" y1="14" x2="21" y2="3" />
+					</svg>
+				)}
+			</a>
+			<span className="ask-cite-tooltip" role="tooltip">
+				<span className="ask-cite-tooltip-norm">
+					{citation.normTitle || citation.normId}
+				</span>
+				<span className="ask-cite-tooltip-article">
+					{citation.articleTitle}
+				</span>
+				{citation.citizenSummary && (
+					<span className="ask-cite-tooltip-summary">
+						{citation.citizenSummary}
+					</span>
+				)}
+				<span className="ask-cite-tooltip-action">
+					{link.external ? "Ver en el BOE ↗" : "Leer el artículo completo"}
+				</span>
+			</span>
+		</span>
+	);
+}
+
 /**
  * Render a plain text run, splitting out citation matches and replacing them
  * with interactive React links + tooltips. Used both for the markdown path
@@ -115,79 +175,35 @@ function renderTextWithCitations(
 	let lastIndex = 0;
 	let matchIdx = 0;
 
-	for (const match of text.matchAll(CITE_PATTERN)) {
-		const start = match.index;
-		if (start > lastIndex) {
-			parts.push(text.slice(lastIndex, start));
+	for (const { index, length, refs } of parseInlineCitations(text)) {
+		if (index > lastIndex) {
+			parts.push(text.slice(lastIndex, index));
 		}
+		const cited = refs.map((ref) => ({
+			ref,
+			citation: citationMap.get(ref.normId)?.get(ref.article.toLowerCase()),
+		}));
 
-		const normId = match[1]!;
-		const articleRef = match[2]!;
-		const fullMatch = match[0];
-		const citationByArticle = citationMap.get(normId);
-		const citation =
-			citationByArticle?.get(articleRef.toLowerCase()) ??
-			[...(citationByArticle?.values() ?? [])][0];
-
-		if (citation) {
-			const link = citationHref(citation);
-			parts.push(
-				<span
-					key={`${keyPrefix}-cite-${matchIdx}`}
-					className="ask-cite-wrapper"
-				>
-					<a
-						href={link.href}
-						target={link.external ? "_blank" : undefined}
-						rel={link.external ? "noopener noreferrer" : undefined}
-						className={`ask-cite-link${citation.verified === false ? " ask-cite-approx" : ""}`}
-						title={
-							citation.verified === false ? "Referencia aproximada" : undefined
-						}
-					>
-						{articleRef}
-						{link.external && (
-							<svg
-								className="ask-cite-icon"
-								width="12"
-								height="12"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth="2.5"
-								strokeLinecap="round"
-								strokeLinejoin="round"
-								aria-hidden="true"
-							>
-								<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-								<polyline points="15 3 21 3 21 9" />
-								<line x1="10" y1="14" x2="21" y2="3" />
-							</svg>
-						)}
-					</a>
-					<span className="ask-cite-tooltip" role="tooltip">
-						<span className="ask-cite-tooltip-norm">
-							{citation.normTitle || normId}
-						</span>
-						<span className="ask-cite-tooltip-article">
-							{citation.articleTitle}
-						</span>
-						{citation.citizenSummary && (
-							<span className="ask-cite-tooltip-summary">
-								{citation.citizenSummary}
-							</span>
-						)}
-						<span className="ask-cite-tooltip-action">
-							{link.external ? "Ver en el BOE ↗" : "Leer el artículo completo"}
-						</span>
-					</span>
-				</span>,
-			);
+		if (cited.some((c) => c.citation)) {
+			for (const [i, { ref, citation }] of cited.entries()) {
+				if (i > 0) parts.push(", ");
+				parts.push(
+					citation ? (
+						<CitationLink
+							key={`${keyPrefix}-cite-${matchIdx}-${i}`}
+							citation={citation}
+							label={ref.article}
+						/>
+					) : (
+						`${ref.article} (${ref.normId})`
+					),
+				);
+			}
 		} else {
-			parts.push(fullMatch);
+			parts.push(text.slice(index, index + length));
 		}
 
-		lastIndex = start + fullMatch.length;
+		lastIndex = index + length;
 		matchIdx++;
 	}
 
