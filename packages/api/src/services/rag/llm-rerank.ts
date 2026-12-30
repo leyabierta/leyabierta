@@ -13,10 +13,17 @@
  *     harnesses (RERANK_BACKEND=qwen-llm).
  *
  * Any failure (HTTP error, timeout, unparseable JSON) degrades to passthrough
- * — the fused order is kept — so a rerank problem never fails the answer.
+ * — the fused order is kept — so a rerank problem never fails the answer. A
+ * request OpenRouter refuses (4xx other than 429) is also recorded in
+ * ai-health.ts, so GET /v1/status shows it.
  */
 
-import { openRouterProviderField } from "../openrouter.ts";
+import { recordAiError, recordAiSuccess } from "../ai-health.ts";
+import {
+	DEFAULT_CHAT_MODEL,
+	defaultReasoning,
+	openRouterProviderField,
+} from "../openrouter.ts";
 
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 const NAN_CHAT_URL = "https://api.nan.builders/v1/chat/completions";
@@ -51,7 +58,7 @@ export interface LLMRerankOutput {
 }
 
 export interface LLMRerankOptions {
-	/** Chat model id (default: google/gemini-2.5-flash-lite). */
+	/** Chat model id (default: openai/gpt-6-luna). */
 	model?: string;
 	/** Chat completions URL (default: OpenRouter). */
 	url?: string;
@@ -192,8 +199,11 @@ export async function llmRerank(
 	if (!apiKey) return passthrough(candidates, topK, `${label}-no-key`);
 
 	const url = opts.url ?? OPENROUTER_CHAT_URL;
+	const isOpenRouter = url === OPENROUTER_CHAT_URL;
+	const model = opts.model ?? DEFAULT_CHAT_MODEL;
+	const reasoning = defaultReasoning(model);
 	const body = JSON.stringify({
-		model: opts.model ?? "google/gemini-2.5-flash-lite",
+		model,
 		messages: [
 			{
 				role: "system",
@@ -209,7 +219,9 @@ export async function llmRerank(
 		response_format: { type: "json_object" },
 		// Same ZDR / no-data-collection routing as every other OpenRouter call:
 		// the prompt carries the citizen's question.
-		...(url === OPENROUTER_CHAT_URL ? openRouterProviderField() : {}),
+		...(isOpenRouter ? openRouterProviderField() : {}),
+		// `reasoning` is OpenRouter's field.
+		...(isOpenRouter && reasoning ? { reasoning } : {}),
 		...opts.extraBody,
 	});
 
@@ -232,6 +244,9 @@ export async function llmRerank(
 			});
 			if (!res.ok) {
 				lastError = `${res.status}: ${(await res.text()).slice(0, 200)}`;
+				if (isOpenRouter) {
+					recordAiError("rerank", `http_${res.status}`, model);
+				}
 				// 4xx other than 429 will not get better on retry.
 				if (res.status !== 429 && res.status < 500) break;
 			} else {
@@ -239,7 +254,10 @@ export async function llmRerank(
 				cost += data.usage?.cost ?? 0;
 				const raw = data.choices?.[0]?.message?.content?.trim() ?? "";
 				const results = parseLlmRerankResponse(raw, candidates, topK);
-				if (results) return { results, backend: label, cost };
+				if (results) {
+					if (isOpenRouter) recordAiSuccess("rerank");
+					return { results, backend: label, cost };
+				}
 				lastError = `unparseable response: ${raw.slice(0, 120)}`;
 			}
 		} catch (err) {

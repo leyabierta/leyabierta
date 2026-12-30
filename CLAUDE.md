@@ -200,7 +200,7 @@ Citation-grounded legal Q&A. Citizens ask plain-language questions, the system r
 **Architecture:**
 1. **Query analysis** — LLM extracts keywords, materias, jurisdiction, temporal intent, named-law hints
 2. **Hybrid retrieval** — Vector search (cosine similarity) + BM25 (article-level FTS), fused with Reciprocal Rank Fusion (RRF), plus collection density and recency signals
-3. **Reranking** — listwise LLM rerank (`google/gemini-2.5-flash-lite` via OpenRouter, `llm-rerank.ts`) narrows from ~80 candidates to 15 (passthrough of the fused order if the rerank call fails)
+3. **Reranking** — listwise LLM rerank (`openai/gpt-6-luna` via OpenRouter, `llm-rerank.ts`) narrows from ~80 candidates to 15 (passthrough of the fused order if the rerank call fails)
 4. **Temporal enrichment** — Version history headers injected for time-sensitive questions
 5. **Synthesis** — LLM generates answer with inline citations `[BOE-A-XXXX-XXXX, Artículo N]`
 6. **Citation verification** — Post-hoc check that every citation maps to a real article
@@ -214,9 +214,9 @@ The NaN provider (`api.nan.builders`, `NAN_API_KEY`) that served the stack until
 | Component | Model | Env override |
 |---|---|---|
 | Embeddings | `qwen/qwen3-embedding-8b` (4096 dims) | — (fixed: must match the stored vectors) |
-| Query analyzer (+ auxiliary calls: streaming tldr/next questions, declined suggestions) | `google/gemini-2.5-flash-lite` | `OPENROUTER_LLM_MODEL` |
+| Query analyzer (+ auxiliary calls: streaming tldr/next questions, declined suggestions) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `OPENROUTER_LLM_MODEL` |
 | Per-article citizen summaries (lazy route + RAG background fill; also the daily cron) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `ARTICLE_SUMMARIES_MODEL` |
-| Reranker | `google/gemini-2.5-flash-lite` (LLM listwise rerank) | `RERANK_BACKEND` (`llm`/`none`/`cohere-or`), `OPENROUTER_RERANK_LLM_MODEL` |
+| Reranker | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` (LLM listwise rerank) | `RERANK_BACKEND` (`llm`/`none`/`cohere-or`), `OPENROUTER_RERANK_LLM_MODEL` |
 | Synthesis (JSON + streaming; `meta.model`) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `OPENROUTER_SYNTHESIS_MODEL`, `OPENROUTER_SYNTHESIS_REASONING` (`minimal`/`low`/`medium`/`high`/`none`/`default`; default `minimal` for `openai/*`, nothing otherwise; `default` omits the field, which on gpt-6-luna means reasoning at `medium`) |
 
 **Embeddings compatibility:** the corpus vectors were generated with
@@ -239,18 +239,23 @@ every call), which is why `cohere-or` is opt-in only and the default reranker
 is an LLM rerank on a ZDR chat model. Eval 2026-09-23 (82 citizen queries):
 LLM rerank vs fused order = Hit@1 67.1% vs 43.9% (McNemar p=0.0002), +1.2 s
 per question. Same eval, synthesis: `openai/gpt-6-luna` judged 9.23 vs 8.41 for
-flash-lite (94% vs 78% inline citation precision, ~2.5× latency), so it is the
-synthesis default. See
+gemini-2.5-flash-lite (94% vs 78% inline citation precision, ~2.5× latency), so
+it is the synthesis default. See
 `packages/eval/results/2026-09-23-model-zdr.md`.
 
 **Historical A/B (Phase 5+6, 50 citizen queries × 9.7k norms, NaN era):**
 - Retrieval: qwen3.6 analyzer + LLM rerank measured +30 pp R@1 on the hand-curated 50-query set (overfit risk); the v3-100 synthetic set showed a statistical tie (p=0.79 McNemar).
 - Synthesis: qwen3.6 judged 8.82 vs 7.17 for gemini-2.5-flash-lite, 99.6% vs 97.1% citation precision; latency 13s vs 2.5s.
-- Gemini Flash Lite + Cohere was the evaluated alternative arm; Gemini Flash Lite is now the default, with Cohere replaced by the LLM rerank (ZDR, see above).
+- Gemini Flash Lite + Cohere was the evaluated alternative arm; Gemini Flash Lite then became the analyzer and rerank default until it lost its ZDR endpoint (now `openai/gpt-6-luna`).
+
+**Refused requests are visible.** When the analyzer or the rerank fails the
+answer is still served, only worse. A 4xx other than 429 (e.g. no ZDR endpoint
+for the model) is logged as `[ai-health]` and reported by `GET /v1/status` in
+`ai_stages` (`services/ai-health.ts`; in memory, resets on restart).
 
 **Generated content (daily cron):** law-level citizen summaries and tags,
 and omnibus topics use `CONTENT_LLM_MODEL` via OpenRouter (default
-`google/gemini-2.5-flash-lite`). **Per-article citizen summaries** have one
+`openai/gpt-6-luna`, reasoning minimal). **Per-article citizen summaries** have one
 generator for every live path — the cron (`generate-citizen-tags.ts`, after a
 law's summary), the lazy route (`GET /v1/laws/:id/summaries`,
 `citizen-summary.ts`) and the RAG background fill: `generateArticleSummary`
@@ -351,7 +356,7 @@ All AI paths are instrumented with [Opik](https://www.comet.com/site/products/op
 
 **Decision rationale:** `hybrid-laws-search` shares `leyabierta-rag` instead of a separate project so both search paths (RAG Q&A and norm listing) are visible in a single Opik UI view. Differentiation is by trace `name` field, which Opik supports as a filter.
 
-**Privacy of questions (see `/privacidad/#preguntas`):** questions are free text and may contain personal data. Every OpenRouter request sends `provider: { zdr: true, data_collection: "deny", ignore: ["siliconflow"] }` (`openRouterProviderField()` in `services/openrouter.ts`; the account also enforces ZDR), so only Zero-Data-Retention endpoints are used — a model/reranker without a ZDR endpoint returns 404 (Cohere rerank today → passthrough). `ask_log` rows are purged after `ASK_LOG_RETENTION_DAYS` (default 90, `services/rag/ask-log-retention.ts`), wired in the API server (`index.ts`: at startup + hourly tick, at most once a day) — deliberately not in `RagPipeline`, so eval scripts on a local DB never delete rows. Opik tracing is off in production (see above), so `ask_log` is the only place questions are stored server-side. The cohere-or reranker always goes through OpenRouter, even if `COHERE_API_KEY` is set. Never send user IPs or identifiers upstream, and never send question text to Umami.
+**Privacy of questions (see `/privacidad/#preguntas`):** questions are free text and may contain personal data. Every OpenRouter request sends `provider: { zdr: true, data_collection: "deny", ignore: ["siliconflow", "openai"] }` (`openRouterProviderField()` in `services/openrouter.ts`; the account also enforces ZDR), so only Zero-Data-Retention endpoints are used — a model/reranker without a ZDR endpoint returns 404 (Cohere rerank today → passthrough). `ask_log` rows are purged after `ASK_LOG_RETENTION_DAYS` (default 90, `services/rag/ask-log-retention.ts`), wired in the API server (`index.ts`: at startup + hourly tick, at most once a day) — deliberately not in `RagPipeline`, so eval scripts on a local DB never delete rows. Opik tracing is off in production (see above), so `ask_log` is the only place questions are stored server-side. The cohere-or reranker always goes through OpenRouter, even if `COHERE_API_KEY` is set. Never send user IPs or identifiers upstream, and never send question text to Umami.
 
 **Tracing is always safe-to-fail:** every Opik call is wrapped in try-catch. A tracing failure never breaks the user response. A no-op unless `OPIK_ENABLED=true`.
 

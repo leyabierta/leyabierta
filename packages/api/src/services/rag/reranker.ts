@@ -2,7 +2,7 @@
  * Reranker — rescores candidate articles by relevance to the query.
  *
  * Default backend: listwise LLM rerank via OpenRouter (RERANK_BACKEND=llm,
- * model OPENROUTER_RERANK_LLM_MODEL, default google/gemini-2.5-flash-lite),
+ * model OPENROUTER_RERANK_LLM_MODEL, default openai/gpt-6-luna),
  * which works under OpenRouter Zero Data Retention. Opt-ins: "none" (fused
  * order), "cohere-or" (Cohere via OpenRouter — no ZDR endpoint) and the legacy
  * "qwen-llm" (qwen3.6 on NaN, only honoured when NAN_API_KEY is set).

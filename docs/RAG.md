@@ -185,6 +185,8 @@ Para restaurar los embeddings originales: `bun run packages/api/research/context
 
 ## Modelos
 
+Tabla del diseño inicial; los modelos actuales están en `CLAUDE.md`.
+
 | Componente | Modelo | Por qué |
 |------------|--------|---------|
 | Analyzer | `google/gemini-2.5-flash-lite` | Rápido. Solo extrae keywords y flags |

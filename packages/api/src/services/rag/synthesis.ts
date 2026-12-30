@@ -14,7 +14,7 @@
 import type { Database } from "bun:sqlite";
 import type { CitizenSummaryService } from "../citizen-summary.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
-import type { OpenRouterReasoning } from "../openrouter.ts";
+import { defaultReasoning, type OpenRouterReasoning } from "../openrouter.ts";
 import {
 	describeNormScope,
 	isModifierNorm,
@@ -35,6 +35,7 @@ import { resolveJurisdiction } from "./jurisdiction.ts";
 import type { RetrievedArticle } from "./retrieval.ts";
 import { parseSubchunkId } from "./subchunk.ts";
 import {
+	buildExcerptChunk,
 	buildReformHistoryHeader,
 	buildTemporalEvidence,
 	enrichWithTemporalContext,
@@ -46,8 +47,8 @@ import {
  * openai/gpt-6-luna, with SYNTHESIS_REASONING = { effort: "minimal" }).
  * With the legacy LLM_BACKEND=nan opt-in it is qwen3.6.
  *
- * AUX_MODEL (OPENROUTER_LLM_MODEL, default google/gemini-2.5-flash-lite)
- * serves the cheap side calls: streaming tldr/next_questions and declined
+ * AUX_MODEL (OPENROUTER_LLM_MODEL, default openai/gpt-6-luna) serves the
+ * cheap side calls: streaming tldr/next_questions and declined
  * suggestions. Per-article citizen summaries use ARTICLE_SUMMARIES_MODEL
  * (see generateMissingSummaries).
  *
@@ -56,6 +57,7 @@ import {
  */
 export const SYNTHESIS_MODEL = EFFECTIVE_SYNTHESIS_MODEL;
 const AUX_MODEL = EFFECTIVE_LLM_MODEL;
+const AUX_REASONING = defaultReasoning(AUX_MODEL);
 export const MAX_EVIDENCE_TOKENS = 8000;
 
 // ── Citation type ──
@@ -157,7 +159,9 @@ export const INLINE_CITE_PATTERN =
  * Tier 3: Autonomous community laws
  * Tier 4: Modifier/omnibus laws (PGE, medidas urgentes) — last, with warning label
  *
- * Within each tier, articles keep their reranker order.
+ * Within each tier, articles keep their reranker order. An article that does
+ * not fit is skipped without dropping the ones after it; one larger than the
+ * whole budget contributes a marked excerpt instead.
  */
 export function buildStructuredEvidence(
 	articles: Array<{
@@ -203,10 +207,8 @@ export function buildStructuredEvidence(
 	let approxTokens = 0;
 	let isFirstArticle = true;
 
-	tierLoop: for (let tier = 0; tier < 4; tier++) {
+	for (let tier = 0; tier < 4; tier++) {
 		for (const article of tiers[tier]!) {
-			if (approxTokens >= MAX_EVIDENCE_TOKENS) break tierLoop;
-
 			const scope = describeNormScope(
 				article.rank,
 				resolveJurisdiction(article.sourceUrl, article.normId),
@@ -224,16 +226,28 @@ export function buildStructuredEvidence(
 			let header: string;
 			if (isFirstArticle) {
 				header = `>>> ARTÍCULO PRINCIPAL — Fuente de mayor relevancia <<<\n[${article.normId}, ${article.blockTitle}] (${scope}: ${article.normTitle})\n${label}`;
-				isFirstArticle = false;
 			} else {
 				header = `[${article.normId}, ${article.blockTitle}] (${scope}: ${article.normTitle})\n${label}`;
 			}
 
-			const chunk = `${header}\n${numbersToDigits(article.text)}\n\n`;
+			const text = numbersToDigits(article.text);
+			let chunk = `${header}\n${text}\n\n`;
+			if (Math.ceil(chunk.length / 4) > MAX_EVIDENCE_TOKENS) {
+				const excerpt = buildExcerptChunk(
+					header,
+					text,
+					MAX_EVIDENCE_TOKENS,
+					approxTokens,
+				);
+				if (!excerpt) continue;
+				chunk = excerpt;
+			}
+
 			const chunkTokens = Math.ceil(chunk.length / 4);
-			if (approxTokens + chunkTokens > MAX_EVIDENCE_TOKENS) break tierLoop;
+			if (approxTokens + chunkTokens > MAX_EVIDENCE_TOKENS) continue;
 			evidenceText += chunk;
 			approxTokens += chunkTokens;
+			isFirstArticle = false;
 		}
 	}
 
@@ -511,6 +525,7 @@ export async function generatePostSynthExtras(opts: {
 			next_questions: string[];
 		}>(apiKey, {
 			model: AUX_MODEL,
+			...(AUX_REASONING ? { reasoning: AUX_REASONING } : {}),
 			messages: [
 				{
 					role: "system",
@@ -573,6 +588,7 @@ export async function generateDeclinedSuggestions(opts: {
 	try {
 		const result = await llmCaller<{ suggested_questions: string[] }>(apiKey, {
 			model: AUX_MODEL,
+			...(AUX_REASONING ? { reasoning: AUX_REASONING } : {}),
 			messages: [
 				{
 					role: "system",

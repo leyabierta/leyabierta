@@ -79,6 +79,12 @@ describe("GET /v1/status", () => {
 		expect(body.last_reform_date).not.toBe("2929-11-19");
 	});
 
+	test("reports the AI stages", async () => {
+		const res = await request("/v1/status");
+		const body = (await res.json()) as { ai_stages: Record<string, unknown> };
+		expect(Object.keys(body.ai_stages).sort()).toEqual(["analyzer", "rerank"]);
+	});
+
 	test("sets a 5-minute edge cache header", async () => {
 		const res = await request("/v1/status");
 		expect(res.headers.get("cache-control")).toContain("s-maxage=300");

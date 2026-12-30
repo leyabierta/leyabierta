@@ -3,19 +3,26 @@
  * overrides): the OpenRouter caller must send the model each stage asks for —
  * it no longer forces OPENROUTER_LLM_MODEL on every call. Synthesis (JSON and
  * streaming) goes to OPENROUTER_SYNTHESIS_MODEL with SYNTHESIS_REASONING; the
- * analyzer and the auxiliary calls stay on OPENROUTER_LLM_MODEL with no
- * reasoning field. No network: global fetch is stubbed.
+ * analyzer and the auxiliary calls go to OPENROUTER_LLM_MODEL with reasoning
+ * effort minimal for openai/* models. All carry the privacy routing field. No
+ * network: global fetch is stubbed.
  */
 
 import { afterEach, describe, expect, it } from "bun:test";
+import {
+	defaultReasoning,
+	openRouterProviderField,
+} from "../services/openrouter.ts";
 import { analyzeQuery } from "../services/rag/analyzer.ts";
 import {
 	LLM_BACKEND,
 	OPENROUTER_LLM_MODEL,
+	OPENROUTER_RERANK_LLM_MODEL,
 	OPENROUTER_SYNTHESIS_MODEL,
 	SYNTHESIS_REASONING,
 } from "../services/rag/backends.ts";
 import {
+	generateDeclinedSuggestions,
 	generatePostSynthExtras,
 	SYNTHESIS_MODEL,
 	synthesizeAnswer,
@@ -63,14 +70,16 @@ function stub(): Array<Record<string, unknown>> {
 }
 
 describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
-	it("synthesis defaults to a model distinct from the analyzer", () => {
+	it("every stage defaults to gpt-6-luna", () => {
 		expect(SYNTHESIS_MODEL).toBe(OPENROUTER_SYNTHESIS_MODEL);
 		if (
 			!process.env.OPENROUTER_SYNTHESIS_MODEL &&
-			!process.env.OPENROUTER_LLM_MODEL
+			!process.env.OPENROUTER_LLM_MODEL &&
+			!process.env.OPENROUTER_RERANK_LLM_MODEL
 		) {
 			expect(SYNTHESIS_MODEL).toBe("openai/gpt-6-luna");
-			expect(OPENROUTER_LLM_MODEL).toBe("google/gemini-2.5-flash-lite");
+			expect(OPENROUTER_LLM_MODEL).toBe("openai/gpt-6-luna");
+			expect(OPENROUTER_RERANK_LLM_MODEL).toBe("openai/gpt-6-luna");
 			expect(SYNTHESIS_REASONING).toEqual({ effort: "minimal" });
 		}
 	});
@@ -106,7 +115,7 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 		expect(bodies[0]?.reasoning).toEqual(SYNTHESIS_REASONING);
 	});
 
-	it("analyzer and post-synthesis extras use OPENROUTER_LLM_MODEL, no reasoning", async () => {
+	it("analyzer and auxiliary calls use OPENROUTER_LLM_MODEL with minimal reasoning and ZDR", async () => {
 		const bodies = stub();
 		await analyzeQuery("k", "¿Cuántos días de vacaciones tengo?");
 		await generatePostSynthExtras({
@@ -114,10 +123,23 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 			question: "¿vacaciones?",
 			answer: "Sí.",
 		});
-		expect(bodies).toHaveLength(2);
+		await generateDeclinedSuggestions({ apiKey: "k", question: "¿precio?" });
+		expect(bodies).toHaveLength(3);
 		for (const b of bodies) {
 			expect(b.model).toBe(OPENROUTER_LLM_MODEL);
-			expect("reasoning" in b).toBe(false);
+			expect(b.reasoning).toEqual(defaultReasoning(OPENROUTER_LLM_MODEL));
+			expect(b.provider).toEqual(openRouterProviderField().provider);
 		}
+		if (!process.env.OPENROUTER_LLM_MODEL) {
+			expect(bodies[0]?.reasoning).toEqual({ effort: "minimal" });
+		}
+	});
+
+	it("the analyzer sends no reasoning to a non-openai model", async () => {
+		const bodies = stub();
+		await analyzeQuery("k", "¿vacaciones?", {
+			model: "google/gemini-2.5-flash-lite",
+		});
+		expect("reasoning" in (bodies[0] ?? {})).toBe(false);
 	});
 });

@@ -118,6 +118,44 @@ export function enrichWithTemporalContext(
 	});
 }
 
+// ── Excerpts of oversized articles ──
+
+/** Share of the evidence budget an article too long to ever fit may take. */
+const EXCERPT_BUDGET_SHARE = 0.25;
+/** Below this many characters of article text, an excerpt is not worth adding. */
+const MIN_EXCERPT_CHARS = 500;
+const EXCERPT_NOTICE =
+	"[EXTRACTO: este artículo es demasiado largo para incluirlo entero. Aquí solo está su comienzo; NO es el texto completo. Que algo no aparezca aquí no significa que la ley no lo diga.]";
+const EXCERPT_END = "[…] (fin del extracto; el artículo continúa)";
+
+/**
+ * Evidence chunk for an article too long to ever fit whole: the start of its
+ * text, marked as an excerpt. A retrieved sub-chunk carries only its apartado,
+ * so this keeps the start of the retrieved passage; a whole article carries no
+ * hint of which passage matched. Returns null when no useful room is left.
+ */
+export function buildExcerptChunk(
+	header: string,
+	text: string,
+	maxTokens: number,
+	usedTokens: number,
+): string | null {
+	const tokens = Math.min(
+		Math.floor(maxTokens * EXCERPT_BUDGET_SHARE),
+		maxTokens - usedTokens,
+	);
+	const head = `${header}\n${EXCERPT_NOTICE}\n`;
+	const tail = `\n${EXCERPT_END}\n\n`;
+	const room = tokens * 4 - head.length - tail.length;
+	if (room < MIN_EXCERPT_CHARS) return null;
+
+	const cut = text.slice(0, room);
+	// End on a paragraph, or at least on a word: half a figure would mislead.
+	let end = cut.lastIndexOf("\n");
+	if (end < room / 2) end = cut.lastIndexOf(" ");
+	return head + (end > 0 ? cut.slice(0, end) : cut) + tail;
+}
+
 /**
  * Build evidence text with temporal context.
  * If an article has changes, includes the version history.
@@ -130,18 +168,24 @@ export function buildTemporalEvidence(
 	let approxTokens = 0;
 
 	for (const ctx of contexts) {
-		let chunk: string;
-		if (ctx.hasChanges) {
-			chunk =
-				`[${ctx.normId}, ${ctx.blockTitle}]\n` +
-				`${ctx.changeSummary}\n` +
-				`TEXTO VIGENTE:\n${ctx.currentText}\n\n`;
-		} else {
-			chunk = `[${ctx.normId}, ${ctx.blockTitle}]\n${ctx.currentText}\n\n`;
+		const header = ctx.hasChanges
+			? `[${ctx.normId}, ${ctx.blockTitle}]\n${ctx.changeSummary}\nTEXTO VIGENTE:`
+			: `[${ctx.normId}, ${ctx.blockTitle}]`;
+		let chunk = `${header}\n${ctx.currentText}\n\n`;
+
+		if (Math.ceil(chunk.length / 4) > maxTokens) {
+			const excerpt = buildExcerptChunk(
+				header,
+				ctx.currentText,
+				maxTokens,
+				approxTokens,
+			);
+			if (!excerpt) continue;
+			chunk = excerpt;
 		}
 
 		const chunkTokens = Math.ceil(chunk.length / 4);
-		if (approxTokens + chunkTokens > maxTokens) break;
+		if (approxTokens + chunkTokens > maxTokens) continue;
 		evidence += chunk;
 		approxTokens += chunkTokens;
 	}

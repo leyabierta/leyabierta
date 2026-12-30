@@ -15,19 +15,27 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { recordAiError, recordAiSuccess } from "../ai-health.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
+import {
+	defaultReasoning,
+	OpenRouterError,
+	type OpenRouterReasoning,
+} from "../openrouter.ts";
 import { EFFECTIVE_LLM_MODEL, getLlmCaller, LLM_BACKEND } from "./backends.ts";
 import { JURISDICTION_NAMES } from "./jurisdiction.ts";
 
 /**
  * Analyzer model — the model serving the effective LLM_BACKEND (default:
- * OpenRouter OPENROUTER_LLM_MODEL = google/gemini-2.5-flash-lite). Extracts
+ * OpenRouter OPENROUTER_LLM_MODEL = openai/gpt-6-luna). Extracts
  * keywords, legal synonyms, materias, jurisdiction, temporal intent and
  * named-law hints from the citizen query.
  *
  * History: Phase 5 A/B (50 queries × 9.7k norms) measured qwen3.6 on NaN
  * +4 pp R@1 over gemini-2.5-flash-lite as analyzer. NaN was cancelled in
  * 2026-08; qwen3.6 remains reachable only via the LLM_BACKEND=nan opt-in.
+ * gemini-2.5-flash-lite lost its Zero Data Retention endpoint, so the default
+ * moved to gpt-6-luna.
  *
  * Override the model per call via the `overrides` arg if needed (ignored by
  * the OpenRouter backend, which always uses OPENROUTER_LLM_MODEL).
@@ -165,6 +173,23 @@ export function numbersToDigits(text: string): string {
 
 // ── Norm-rank classifiers ──
 
+/**
+ * State norms with force of law that the BOE files under the rank of the decree
+ * that published them. Listed by id: a title rule would also catch regulations
+ * such as the Código Técnico de la Edificación or the Código Alimentario.
+ */
+const LAWS_FILED_AS_DECREES = new Set([
+	"BOE-A-1882-6036", // Ley de Enjuiciamiento Criminal
+	"BOE-A-1885-6627", // Código de Comercio
+	"BOE-A-1889-4763", // Código Civil
+	"BOE-A-1946-2453", // Ley Hipotecaria
+]);
+
+/** Rank to use for every ranking decision, instead of the stored one. */
+export function effectiveRank(normId: string, rank: string): string {
+	return LAWS_FILED_AS_DECREES.has(normId) ? "ley" : rank;
+}
+
 export function isSectoralNorm(rank: string): boolean {
 	return (
 		rank === "real_decreto" ||
@@ -189,9 +214,13 @@ export function isFundamentalRank(rank: string): boolean {
 
 export function isModifierNorm(title: string): boolean {
 	const t = title.toLowerCase();
+	// "de servicios de pago y otras medidas urgentes": the law is about the
+	// subject it names first, so it is not a modifier for that reason alone.
+	const tail = t.indexOf("otras medidas urgentes");
+	const namesSubjectFirst = tail >= 0 && !t.slice(0, tail).includes("medidas");
 	return (
 		t.includes("presupuestos generales") ||
-		t.includes("medidas urgentes") ||
+		(t.includes("medidas urgentes") && !namesSubjectFirst) ||
 		t.includes("medidas fiscales") ||
 		t.includes("medidas tributarias") ||
 		t.includes("acompañamiento")
@@ -240,6 +269,7 @@ export type AnalyzerLlmFn = <T>(
 		temperature?: number;
 		maxTokens?: number;
 		jsonResponse?: boolean;
+		reasoning?: OpenRouterReasoning;
 	},
 ) => Promise<{ data: T; cost: number; tokensIn: number; tokensOut: number }>;
 
@@ -258,6 +288,7 @@ export async function analyzeQuery(
 	// Otherwise, route through the backend factory (LLM_BACKEND env var).
 	const llmFn = (overrides.llmFn ?? getLlmCaller()) as AnalyzerLlmFn;
 	const model = overrides.model ?? ANALYZER_MODEL;
+	const reasoning = defaultReasoning(model);
 	// For NaN backend: read from getNanApiKey(). For OpenRouter backend: the
 	// factory reads OPENROUTER_API_KEY internally — the apiKey arg is unused.
 	// For research/ab/ harnesses with a custom llmFn: respect whatever key they passed.
@@ -293,7 +324,9 @@ Responde SOLO con JSON.`,
 			],
 			temperature: 0.1,
 			maxTokens: 250,
+			...(reasoning ? { reasoning } : {}),
 		});
+		recordAiSuccess("analyzer");
 		return {
 			query: {
 				keywords: result.data.keywords ?? [],
@@ -309,6 +342,9 @@ Responde SOLO con JSON.`,
 			tokensOut: result.tokensOut,
 		};
 	} catch (err) {
+		if (err instanceof OpenRouterError) {
+			recordAiError("analyzer", err.code, model);
+		}
 		console.warn(
 			"analyzeQuery LLM failed, using fallback:",
 			err instanceof Error ? err.message : "unknown",

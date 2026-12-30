@@ -564,6 +564,19 @@ export const RESPONSE_SCHEMAS: Record<
 				days_since_last_reform: { type: "integer", nullable: true },
 				last_sync: { type: "string", nullable: true },
 				last_sync_source: { type: "string", nullable: true },
+				ai_stages: {
+					type: "object",
+					description: "Per AI stage: analyzer and rerank.",
+					additionalProperties: {
+						type: "object",
+						properties: {
+							degraded: { type: "boolean" },
+							client_errors: { type: "integer" },
+							last_error: { type: "string", nullable: true },
+							last_error_at: { type: "string", nullable: true },
+						},
+					},
+				},
 			},
 		}),
 	},

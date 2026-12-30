@@ -7,6 +7,9 @@
  * 23rd reasonably assumes the site is broken. This service backs the
  * public `GET /v1/status` endpoint that lets the frontend communicate
  * that lag honestly instead of looking abandoned.
+ *
+ * It also reports `ai_stages`, so that a model or key that OpenRouter refuses
+ * does not degrade answers unnoticed.
  */
 
 import type { Database } from "bun:sqlite";
@@ -15,6 +18,11 @@ import {
 	isPlausibleReformDate,
 	MIN_PLAUSIBLE_REFORM_DATE,
 } from "@leyabierta/pipeline";
+import {
+	type AiStage,
+	type AiStageHealth,
+	aiStagesHealth,
+} from "./ai-health.ts";
 
 export type LastSyncSource =
 	"state_watermark" | "state_file_mtime" | "unavailable";
@@ -39,6 +47,8 @@ export interface StatusData {
 	 */
 	last_sync: string | null;
 	last_sync_source: LastSyncSource;
+	/** Refused AI requests that degrade answers (see ai-health.ts). */
+	ai_stages: Record<AiStage, AiStageHealth>;
 }
 
 export class StatusService {
@@ -90,6 +100,7 @@ export class StatusService {
 			days_since_last_reform,
 			last_sync,
 			last_sync_source,
+			ai_stages: aiStagesHealth(),
 		};
 	}
 

@@ -4,7 +4,7 @@
  * Detects omnibus laws via materia count, extracts their structural sections,
  * and uses an LLM to produce per-topic summaries + "medida encubierta" flags.
  *
- * LLM: OpenRouter, model CONTENT_LLM_MODEL (default google/gemini-2.5-flash-lite).
+ * LLM: OpenRouter, model CONTENT_LLM_MODEL (default openai/gpt-6-luna).
  *
  * Usage:
  *   OPENROUTER_API_KEY=... bun run packages/api/src/scripts/generate-omnibus-topics.ts
@@ -20,6 +20,7 @@ import { BASE_MATERIAS } from "../data/materia-mappings.ts";
 import {
 	CONTENT_LLM_MODEL,
 	callOpenRouter,
+	defaultReasoning,
 	OpenRouterError,
 } from "../services/openrouter.ts";
 import { getArg, getMaterias, hasFlag, setupDb } from "./shared.ts";
@@ -31,6 +32,7 @@ const OMNIBUS_THRESHOLD = 15;
 const limitArg = Number(getArg("limit") ?? 20);
 const sinceArg = getArg("since");
 const modelId = getArg("model") ?? CONTENT_LLM_MODEL;
+const reasoning = defaultReasoning(modelId);
 const dryRun = hasFlag("dry-run");
 const force = hasFlag("force");
 
@@ -366,6 +368,7 @@ async function main() {
 						{ role: "user", content: user },
 					],
 					temperature: 0.2,
+					...(reasoning ? { reasoning } : {}),
 					jsonSchema: {
 						name: "omnibus_topics",
 						schema: TOPIC_SCHEMA,

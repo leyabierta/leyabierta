@@ -2,7 +2,7 @@
  * Generate citizen-friendly tags and summaries for laws using LLM.
  *
  * Reads norms from SQLite, calls an OpenRouter chat model (CONTENT_LLM_MODEL,
- * default google/gemini-2.5-flash-lite) for the law-level summary and tags,
+ * default openai/gpt-6-luna) for the law-level summary and tags,
  * stores them back in the DB, then summarizes every article of the law with
  * the shared per-article generator (ai/article-summary.ts: prompt v10, whole
  * article, ARTICLE_SUMMARIES_MODEL, default openai/gpt-6-luna), the same as
@@ -29,6 +29,10 @@ import {
 	storeArticleSummary,
 } from "../ai/article-summary.ts";
 import { createSchema } from "../db/schema.ts";
+import {
+	DEFAULT_CHAT_MODEL,
+	defaultReasoning,
+} from "../utils/openrouter-model.ts";
 import { openRouterProviderField } from "../utils/openrouter-privacy.ts";
 import { parseLawCitizenMetadata } from "./citizen-tags-validation.ts";
 
@@ -85,7 +89,8 @@ if (!apiKey) {
 // Same env var and default as CONTENT_LLM_MODEL in packages/api/src/services/
 // openrouter.ts (this package cannot import from api). The NaN stack (gemma4)
 // used here until 2026-08 was cancelled.
-const MODEL = process.env.CONTENT_LLM_MODEL || "google/gemini-2.5-flash-lite";
+const MODEL = process.env.CONTENT_LLM_MODEL || DEFAULT_CHAT_MODEL;
+const REASONING = defaultReasoning(MODEL);
 const API_URL = "https://openrouter.ai/api/v1/chat/completions";
 const DEFAULT_MAX_PER_RUN = Number(process.env.CITIZEN_TAGS_MAX_PER_RUN ?? 100);
 const DELAY_MS = 0;
@@ -277,6 +282,7 @@ async function callLlm(
 					],
 					temperature: 0.2,
 					max_tokens: maxTokens,
+					...(REASONING ? { reasoning: REASONING } : {}),
 					response_format: {
 						type: "json_schema",
 						json_schema: schema,

@@ -167,7 +167,7 @@ describe("generate-citizen-tags.ts (daily cron) per-article summaries", () => {
 		expect(law?.provider).toEqual({
 			zdr: true,
 			data_collection: "deny",
-			ignore: ["siliconflow"],
+			ignore: ["siliconflow", "openai"],
 		});
 
 		expect(summaries()).toEqual([
