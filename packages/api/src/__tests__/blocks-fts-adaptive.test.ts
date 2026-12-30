@@ -168,4 +168,22 @@ describe("bm25ArticleSearch AND adaptive", () => {
 		expect(results.length).toBe(10);
 		expect(results.every((r) => r.normId === "TARGET")).toBe(true);
 	});
+
+	test("normFilter keeps ranking order and skips better-ranked excluded norms", () => {
+		// Shorter documents rank higher for the same single match.
+		const blocks = Array.from({ length: 30 }, (_, i) => ({
+			id: `b${i}`,
+			norm: i % 3 === 0 ? "TARGET" : "OTHER",
+			content: `fianza ${"relleno ".repeat(i)}`,
+		}));
+		seed(blocks);
+
+		const results = bm25ArticleSearch(db, "fianza", 4, ["TARGET"]);
+		expect(results).toEqual([
+			{ normId: "TARGET", blockId: "b0", rank: 1 },
+			{ normId: "TARGET", blockId: "b3", rank: 2 },
+			{ normId: "TARGET", blockId: "b6", rank: 3 },
+			{ normId: "TARGET", blockId: "b9", rank: 4 },
+		]);
+	});
 });
