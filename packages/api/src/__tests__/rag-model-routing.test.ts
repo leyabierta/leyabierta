@@ -26,6 +26,7 @@ import {
 	generateDeclinedSuggestions,
 	generatePostSynthExtras,
 	SYNTHESIS_MODEL,
+	SYSTEM_PROMPT_STREAM,
 	synthesizeAnswer,
 	synthesizeStream,
 } from "../services/rag/synthesis.ts";
@@ -229,5 +230,15 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 			model: "google/gemini-2.5-flash-lite",
 		});
 		expect("reasoning" in (bodies[0] ?? {})).toBe(false);
+	});
+});
+
+describe("streaming prompt", () => {
+	it("names no field that the streamed object does not have", () => {
+		expect(SYSTEM_PROMPT_STREAM).toContain('"checks"');
+		expect(SYSTEM_PROMPT_STREAM).not.toMatch(
+			/declined|tldr|next_questions|"citations"/,
+		);
+		expect(SYSTEM_PROMPT_STREAM).toContain("Esto NO es motivo para declinar.");
 	});
 });
