@@ -951,7 +951,8 @@ export default function AskChat() {
 		};
 	}, []);
 
-	async function handleSubmit(q?: string) {
+	/** `context`: the turns the question continues, for a button of an older one. */
+	async function handleSubmit(q?: string, context: Turn[] = turns) {
 		const text = (q ?? question).trim();
 		if (!text || text.length < 3 || loading) return;
 
@@ -977,7 +978,7 @@ export default function AskChat() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					question: text,
-					previous: previousTurn(turns),
+					previous: previousTurn(context),
 				}),
 				signal: controller.signal,
 			});
@@ -1216,7 +1217,7 @@ export default function AskChat() {
 
 			{hasHistory && (
 				<div className="ask-conversation">
-					{turns.map((turn) => (
+					{turns.map((turn, i) => (
 						<div key={turn.id} className="ask-turn">
 							<div className="ask-turn-question">
 								<span className="ask-turn-label">Tu pregunta</span>
@@ -1264,7 +1265,9 @@ export default function AskChat() {
 																		key={q}
 																		type="button"
 																		className="ask-declined-suggestion"
-																		onClick={() => handleSubmit(q)}
+																		onClick={() =>
+																			handleSubmit(q, turns.slice(0, i + 1))
+																		}
 																		disabled={loading}
 																	>
 																		→ {q}
@@ -1302,7 +1305,9 @@ export default function AskChat() {
 																		key={q}
 																		type="button"
 																		className="ask-next-chip"
-																		onClick={() => handleSubmit(q)}
+																		onClick={() =>
+																			handleSubmit(q, turns.slice(0, i + 1))
+																		}
 																		disabled={loading}
 																	>
 																		{q}

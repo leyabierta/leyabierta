@@ -70,6 +70,7 @@ export function aiStagesHealth(): Record<AiStage, AiStageHealth> {
 export function resetAiHealth(): void {
 	stages.analyzer = healthy();
 	stages.embedding = healthy();
+	stages.follow_up = healthy();
 	stages.proposals = healthy();
 	stages.rerank = healthy();
 }
