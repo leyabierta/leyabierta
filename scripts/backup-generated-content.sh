@@ -23,8 +23,13 @@ OUT="$BACKUP_DIR/generated-content-$TS.db"
 
 ENV_FILE="${ENV_FILE:-/opt/leyabierta/code/.env.prod}"
 
-# Cron has MAILTO="": a failure must reach the same webhook as daily-pipeline.sh.
+# Cron has MAILTO="": a failure must reach the same places as daily-pipeline.sh,
+# the public note that GET /v1/status reports (title only) and the webhook.
 send_alert() {
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) leyabierta generated-content backup failed" \
+    | timeout 20 docker exec -i "$CONTAINER" \
+      sh -c 'cat > /data/pipeline-last-alert.tmp && mv /data/pipeline-last-alert.tmp /data/pipeline-last-alert' \
+      >/dev/null 2>&1 || true
   local webhook="${ALERT_WEBHOOK_URL:-}"
   if [ -z "$webhook" ] && [ -r "$ENV_FILE" ]; then
     webhook=$(grep -E '^ALERT_WEBHOOK_URL=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)

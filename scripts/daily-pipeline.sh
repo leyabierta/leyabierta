@@ -132,8 +132,11 @@ build_alert_json() {
 # record_health FILE TEXT — leave a one-line note in the container's /data for
 # GET /v1/status to report. .github/workflows/ai-health.yml reads it and makes
 # GitHub email, so this needs no secret. Public: never pass error output.
+# Time-limited: send_alert calls it first, so a hung Docker must not block it.
 record_health() {
-  printf '%s\n' "$2" | docker exec -i "$CONTAINER" \
+  local limit=()
+  if command -v timeout >/dev/null 2>&1; then limit=(timeout 20); fi
+  printf '%s\n' "$2" | ${limit[@]+"${limit[@]}"} docker exec -i "$CONTAINER" \
     sh -c 'cat > "/data/$1.tmp" && mv "/data/$1.tmp" "/data/$1"' sh "$1" \
     >/dev/null 2>&1 || log "  ⚠ could not write /data/$1 (non-fatal)"
   return 0

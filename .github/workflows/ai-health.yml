@@ -56,9 +56,9 @@ jobs:
             problem "The nightly run has not finished since ${nightly:-ever}"
           fi
 
-          # Slightly longer than the 6 h between checks, which can start late.
+          # Two check intervals: one can start late or be skipped.
           alert_at=$(field .pipeline.last_alert.at)
-          if [ -n "$alert_at" ] && ! older_than "$alert_at" 7; then
+          if [ -n "$alert_at" ] && ! older_than "$alert_at" 13; then
             problem "Server alert at $alert_at: $(field .pipeline.last_alert.title)"
           fi
 
