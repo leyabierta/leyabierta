@@ -15,7 +15,20 @@ import { callOpenRouter, OpenRouterError } from "../openrouter.ts";
 import { effectiveRank } from "./analyzer.ts";
 import { articleKey, fold, refersTo } from "./article-number.ts";
 import { OPENROUTER_LLM_MODEL } from "./backends.ts";
-import { JURISDICTION_NAMES, resolveJurisdiction } from "./jurisdiction.ts";
+import {
+	jurisdictionAliasWordsIn,
+	jurisdictionPlaceWords,
+	jurisdictionsNamedIn,
+	resolveJurisdiction,
+} from "./jurisdiction.ts";
+import {
+	findNumberedLaw,
+	nameWords,
+	overlap,
+	ownTitle,
+	parseRankedLaw,
+	without,
+} from "./law-lookup.ts";
 import { getArticleData, type RetrievedArticle } from "./retrieval.ts";
 
 export const MAX_PROPOSALS = 8;
@@ -24,8 +37,6 @@ const TIMEOUT_MS = 10_000;
 export const PROPOSALS_GRACE_MS = 3_000;
 /** Share of the words two law names must have in common to be the same law. */
 const MIN_NAME_OVERLAP = 0.6;
-/** When the number already matches, the name only has to confirm it. */
-const MIN_NUMBERED_OVERLAP = 0.3;
 
 export interface ArticleProposal {
 	law: string;
@@ -113,42 +124,6 @@ export async function proposeArticles(
 	}
 }
 
-const FILLER = new Set(
-	"ley leyes organica real decreto legislativo texto refundido nueva redaccion oficial reguladora regula del las los por que para con sobre una".split(
-		" ",
-	),
-);
-
-/**
- * The words that name a law, without its rank, number or date: "Real Decreto
- * Legislativo 1/2010, de 2 de julio, por el que se aprueba el texto refundido
- * de la Ley de Sociedades de Capital" → sociedades, capital.
- */
-function nameWords(title: string): Set<string> {
-	const name = fold(title)
-		.replace(/^.*?\b\d+\/\d{4}\b/, "")
-		.replace(/\bde \d+ de [a-z]+(?: de \d{4})?/, "")
-		.replace(
-			/^.*?\bpor (?:el|la) que se (?:aprueba|publica|promulga|sanciona)n?\b/,
-			"",
-		)
-		// "…, por la que se transponen las Directivas…" follows the name.
-		.replace(/(?<=[a-z]), por (?:el|la) (?:que|cual) .*$/, "");
-	return new Set(
-		(name.match(/[\p{Letter}\p{Number}]+/gu) ?? []).filter(
-			(w) => w.length > 2 && !FILLER.has(w),
-		),
-	);
-}
-
-function overlap(a: Set<string>, b: Set<string>): number {
-	const shared = [...a].filter((w) => b.has(w)).length;
-	return shared / (a.size + b.size - shared || 1);
-}
-
-const without = (words: Set<string>, drop: string[]) =>
-	new Set([...words].filter((w) => !drop.includes(w)));
-
 const LAW_RANKS = new Set([
 	"constitucion",
 	"ley_organica",
@@ -170,13 +145,6 @@ interface NamedNorm {
 	isLaw: boolean;
 	jurisdiction: string;
 }
-
-/**
- * Title without the laws it also amends: "Ley 35/2006, … del Impuesto sobre la
- * Renta de las Personas Físicas y de modificación parcial de…" is the IRPF law.
- */
-const ownTitle = (title: string) =>
-	title.replace(/,? y (?:de|por (?:el|la) que se|se) modific.*$/is, "");
 
 const toNamedNorm = (row: NormRow): NamedNorm => ({
 	id: row.id,
@@ -206,16 +174,6 @@ function allNamedNorms(db: Database): NamedNorm[] {
 	return list;
 }
 
-const GENERIC_PLACE = /^(?:comunidad|comunitat|region|principado|illes|foral)$/;
-
-/** "es-cl" → castilla, leon: the words that tell a community apart. */
-function placeWords(jurisdiction: string): string[] {
-	const name = fold(JURISDICTION_NAMES[jurisdiction] ?? "");
-	return (name.match(/[a-z]+/g) ?? []).filter(
-		(w) => w.length > 3 && !GENERIC_PLACE.test(w),
-	);
-}
-
 /**
  * Id of the law in force that `name` refers to, or null if none is close. A
  * law of a community only counts if it is the person's own (`jurisdiction`) or
@@ -229,43 +187,40 @@ export function resolveLawName(
 	const ref = parseNormReference(name);
 	if (ref?.kind === "id" || ref?.kind === "alias") return ref.id;
 
-	const numbered = ref?.kind === "ranked" ? ref.shortTitle : null;
-	const rows = numbered
-		? db
-				.query<NormRow, [string]>(
-					"SELECT id, title, rank, source_url FROM norms WHERE short_title = ? AND status != 'derogada'",
-				)
-				.all(numbered)
-				.map(toNamedNorm)
-		: allNamedNorms(db);
+	const numbered = parseRankedLaw(name);
+	if (numbered) {
+		return (
+			findNumberedLaw(db, numbered.shortTitle, name, jurisdiction)?.id ?? null
+		);
+	}
+
+	const rows = allNamedNorms(db);
 	const wanted = nameWords(name);
-	const minOverlap = numbered ? MIN_NUMBERED_OVERLAP : MIN_NAME_OVERLAP;
 	// "Ley del Registro Civil" is not the instruction about the Registro Civil.
-	const lawsOnly =
-		!numbered && !/^(?:reglamento|real decreto)\b/.test(fold(name));
-	// "Código civil de Cataluña" is not the state's Código Civil.
-	const namedPlaces = Object.keys(JURISDICTION_NAMES)
-		.filter((j) => j !== "es")
-		.map(placeWords)
-		.filter((place) => place.length > 0 && place.every((w) => wanted.has(w)))
-		.flat();
+	const lawsOnly = !/^(?:reglamento|real decreto)\b/.test(fold(name));
+	const namedJurisdictions = new Set(jurisdictionsNamedIn(name));
+	const namedPlaces = [...jurisdictionAliasWordsIn(name)].filter((w) =>
+		wanted.has(w),
+	);
 	let best: { id: string; score: number } | null = null;
 	for (const row of rows) {
 		if (lawsOnly && !row.isLaw) continue;
 		const state = row.jurisdiction === "es";
-		if (state && namedPlaces.some((w) => !row.words.has(w))) continue;
-		const place = state ? [] : placeWords(row.jurisdiction);
-		const named = place.length > 0 && place.every((w) => wanted.has(w));
-		if (!state && row.jurisdiction !== jurisdiction && !named) continue;
-		// "Ley 3/2004" alone: several communities reuse the number, so it can
-		// only mean the state law.
+		if (namedJurisdictions.size > 0) {
+			if (state) {
+				if (namedPlaces.some((w) => !row.words.has(w))) continue;
+			} else if (!namedJurisdictions.has(row.jurisdiction)) {
+				continue;
+			}
+		} else if (!state && row.jurisdiction !== jurisdiction) {
+			continue;
+		}
+		const place = state ? [] : [...jurisdictionPlaceWords(row.jurisdiction)];
+		const wantedForMatch = state ? wanted : without(wanted, place);
+		const rowWords = state ? row.words : without(row.words, place);
 		const match =
-			wanted.size === 0
-				? numbered && state
-					? 1
-					: 0
-				: overlap(without(wanted, place), without(row.words, place));
-		if (match < minOverlap) continue;
+			wantedForMatch.size === 0 ? 0 : overlap(wantedForMatch, rowWords);
+		if (match < MIN_NAME_OVERLAP) continue;
 		// On a tie the state law wins; then the most recent one.
 		const score = match + (state ? 0.1 : 0);
 		if (!best || score > best.score) best = { id: row.id, score };

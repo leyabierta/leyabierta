@@ -124,6 +124,7 @@ export async function dispatchBm25Stages(opts: {
 			db,
 			analyzed.normNameHint,
 			embeddingNormIds,
+			analyzed.jurisdiction,
 		);
 		if (matchedNormIds.length > 5) {
 			const ph = matchedNormIds.map(() => "?").join(",");

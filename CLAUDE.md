@@ -345,6 +345,7 @@ See DEPLOY.md.
 - `blocks-fts.ts` — BM25 article-level search
 - `reranker.ts` / `llm-rerank.ts` — reranking (LLM listwise by default)
 - `support-articles.ts` / `proposed-articles.ts` — neighbours and articles named by the model
+- `law-lookup.ts` — a law named by number ("Ley 3/2004 de Galicia"). The number repeats across communities: one named in the text decides; the person's own only adds its law next to the state's
 - `article-number.ts` — reads and compares article numbers (words, apartados, "bis")
 - `temporal.ts` — version history enrichment
 - `subchunk.ts` — article sub-chunking by apartados

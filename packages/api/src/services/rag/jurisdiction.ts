@@ -52,6 +52,85 @@ export const JURISDICTION_NAMES: Record<string, string> = {
 };
 
 /**
+ * Names people use for each autonomous community. The display names above are
+ * the source of the canonical name; aliases only add the common variants and
+ * adjectives ("Euskadi", "Baleares", "ley gallega"). Matching is accent- and
+ * punctuation-insensitive.
+ */
+export const JURISDICTION_ALIASES: Record<string, readonly string[]> = {
+	"es-an": ["andaluza", "andaluz"],
+	"es-ar": ["aragonesa", "aragonés"],
+	"es-as": ["Principado de Asturias", "asturiana", "asturiano"],
+	"es-cb": ["cántabra", "cántabro"],
+	"es-cl": ["Castilla León", "castellanoleonesa", "castellanoleonés"],
+	"es-cm": [
+		"Castilla La Mancha",
+		"manchega",
+		"manchego",
+		"castellanomanchega",
+		"castellanomanchego",
+	],
+	"es-cn": ["Islas Canarias", "canaria", "canario"],
+	"es-ct": ["Catalunya", "catalana", "catalán"],
+	"es-ex": ["extremeña", "extremeño"],
+	"es-ga": ["gallega", "gallego", "galega", "galego"],
+	"es-ib": ["Islas Baleares", "Baleares", "Balears", "balear"],
+	"es-mc": ["Región de Murcia", "murciana", "murciano"],
+	"es-md": ["Comunidad de Madrid", "madrileña", "madrileño"],
+	"es-nc": ["Comunidad Foral de Navarra", "navarra", "navarro"],
+	"es-pv": ["Euskadi", "Euskal Herria", "vasca", "vasco"],
+	"es-ri": ["Rioja", "riojana", "riojano"],
+	"es-vc": [
+		"Comunidad Valenciana",
+		"Comunidad de Valencia",
+		"Valencia",
+		"valenciana",
+		"valenciano",
+	],
+};
+
+/** Lowercase words without accents, separated by single spaces. */
+const plainWords = (s: string) =>
+	s
+		// The river Gállego names comarcas of Aragón, not Galicia.
+		.replace(/gállego|alto gallego/giu, " ")
+		.normalize("NFD")
+		.replace(/\p{Diacritic}/gu, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+
+const PLACE_NAMES = Object.entries(JURISDICTION_ALIASES).flatMap(
+	([code, aliases]) =>
+		[JURISDICTION_NAMES[code] ?? "", ...aliases].map((name) => {
+			const phrase = plainWords(name);
+			return { code, phrase, words: phrase.split(" ") };
+		}),
+);
+
+const placesIn = (text: string) => {
+	const padded = ` ${plainWords(text)} `;
+	return PLACE_NAMES.filter((p) => padded.includes(` ${p.phrase} `));
+};
+
+/** Autonomous communities named in a free-text law name. */
+export function jurisdictionsNamedIn(text: string): string[] {
+	return [...new Set(placesIn(text).map((p) => p.code))];
+}
+
+/** Words of `text` that name a community. */
+export function jurisdictionAliasWordsIn(text: string): Set<string> {
+	return new Set(placesIn(text).flatMap((p) => p.words));
+}
+
+/** Every word that can name this community. */
+export function jurisdictionPlaceWords(jurisdiction: string): Set<string> {
+	return new Set(
+		PLACE_NAMES.filter((p) => p.code === jurisdiction).flatMap((p) => p.words),
+	);
+}
+
+/**
  * Resolve jurisdiction from ELI source URL or norm ID prefix.
  * Prefers ELI URL (most reliable), falls back to bulletin prefix.
  *

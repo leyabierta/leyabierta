@@ -23,8 +23,18 @@ import {
 	OpenRouterError,
 	type OpenRouterReasoning,
 } from "../openrouter.ts";
+import { fold } from "./article-number.ts";
 import { EFFECTIVE_LLM_MODEL, getLlmCaller, LLM_BACKEND } from "./backends.ts";
-import { JURISDICTION_NAMES } from "./jurisdiction.ts";
+import {
+	JURISDICTION_NAMES,
+	jurisdictionAliasWordsIn,
+	jurisdictionsNamedIn,
+} from "./jurisdiction.ts";
+import {
+	findNumberedLaws,
+	parseRankedLaw,
+	rowJurisdiction,
+} from "./law-lookup.ts";
 
 /**
  * Analyzer model — the model serving the effective LLM_BACKEND (default:
@@ -413,35 +423,65 @@ Responde SOLO con JSON.`,
 
 /**
  * Resolve specific norms by name hint from the query analyzer.
- * Searches norms.title using AND-style LIKE matching, scoped to embedded norms.
- * Returns norm IDs whose title contains ALL hint words (length > 2 each).
+ * Numbered hints use the same community rules as resolveLawName; other hints
+ * search norms.title using AND-style LIKE matching, scoped to embedded norms.
  */
 export function resolveNormsByName(
 	db: Database,
 	hint: string,
 	embeddingNormIds: string[],
+	jurisdiction?: string | null,
 ): string[] {
 	if (!hint || embeddingNormIds.length === 0) return [];
 
-	const words = hint
-		.split(/\s+/)
-		.map((w) => w.toLowerCase().replace(/[¿?¡!.,;:]/g, ""))
+	const numbered = parseRankedLaw(hint);
+	if (numbered) {
+		const embeddingSet = new Set(embeddingNormIds);
+		return findNumberedLaws(db, numbered.shortTitle, hint, jurisdiction)
+			.map((law) => law.id)
+			.filter((id) => embeddingSet.has(id));
+	}
+
+	const hintWords = fold(hint)
+		.replace(/[^a-z0-9/]+/g, " ")
+		.split(" ")
 		.filter((w) => w.length > 2);
-	if (words.length === 0) return [];
+	if (hintWords.length === 0) return [];
+	const named = jurisdictionsNamedIn(hint);
+	const place = jurisdictionAliasWordsIn(hint);
+	const subject = hintWords.filter((w) => !place.has(w));
+	const words = subject.length > 0 ? subject : hintWords;
 
-	const likeClauses = words
-		.map(() => "LOWER(title) LIKE ? ESCAPE '\\'")
-		.join(" AND ");
-	const likeParams = words.map(
-		(w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
-	);
-
-	// Scope to embedded norms inline so the LIKE scan never has to materialize
-	// the full norms table for short hint words. The post-query Set filter is
-	// kept as a safety net in case the embeddings table is empty.
-	const sql = `SELECT id FROM norms WHERE ${likeClauses} AND id IN (SELECT DISTINCT norm_id FROM embeddings) LIMIT 200`;
-	const rows = db.query<{ id: string }, string[]>(sql).all(...likeParams);
+	// Vowels and n are wildcards so accents and ñ match in both directions;
+	// the folded title check below rejects the extra candidates.
+	const rows = db
+		.query<
+			{ id: string; title: string; source_url: string; jurisdiction: string },
+			string[]
+		>(
+			`SELECT id, title, source_url, jurisdiction FROM norms
+			 WHERE ${words.map(() => "LOWER(title) LIKE ?").join(" AND ")} ORDER BY id`,
+		)
+		.all(...words.map((w) => `%${w.replace(/[aeioun]/g, "_")}%`));
 
 	const embeddingSet = new Set(embeddingNormIds);
-	return rows.map((r) => r.id).filter((id) => embeddingSet.has(id));
+	const matches: string[] = [];
+	const namingThePlace: string[] = [];
+	for (const row of rows) {
+		if (!embeddingSet.has(row.id)) continue;
+		const title = fold(row.title);
+		if (!words.every((w) => title.includes(w))) continue;
+		const own = rowJurisdiction(row);
+		const allowed =
+			named.length > 0
+				? named.includes(own) ||
+					(own === "es" &&
+						jurisdictionsNamedIn(row.title).some((j) => named.includes(j)))
+				: own === "es" || !jurisdiction || own === jurisdiction;
+		if (!allowed) continue;
+		matches.push(row.id);
+		if (hintWords.every((w) => title.includes(w))) namingThePlace.push(row.id);
+	}
+	// Titles with every word are the closest; the rest only count without them.
+	return (namingThePlace.length > 0 ? namingThePlace : matches).slice(0, 200);
 }
