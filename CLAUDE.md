@@ -153,6 +153,7 @@ Endpoints:
 - `GET /openapi.json` — OpenAPI 3.0 spec (alias of the swagger plugin's `/swagger/json`, `servers` pointing at `https://api.leyabierta.es`); also served same-origin at `https://leyabierta.es/openapi.json` (proxied by the web Worker, `packages/web/src/worker/index.ts`)
 - `POST /v1/ask` — RAG Q&A: ask a legal question, get a cited answer
 - `POST /v1/ask/stream` — same, as Server-Sent Events (`stage`, `quota`, `interpreted`, `progress`, `chunk`, `done`, `error`)
+- `POST /v1/ask/simplify` — an answer in simpler words (`{ question, answer }` → `{ answer }`), without searching again
 
 **Rate limiting.** Every endpoint goes through the in-memory per-IP limiter in
 `services/rate-limiter.ts` (search 30/min, ask 20/min, rest 60/min). Clients are
@@ -192,10 +193,14 @@ everyone together. "Day" = Europe/Madrid calendar day.
   `/pregunta` shows it; cross-origin JS cannot read the headers).
 - `POST /v1/_eval/retrieval` (internal) answers 404 unless the request carries
   the bypass key, whenever `API_BYPASS_KEY` is configured.
+- `/v1/ask/simplify` does not spend questions: same mechanism with its own file
+  (`ask-simplify-quota.db`, same folder), 3/min and 20/day per person, 300/day.
 
 ### RAG Pipeline (`packages/api/src/services/rag/`)
 
 Citation-grounded legal Q&A. Citizens ask plain-language questions, the system retrieves relevant articles and synthesizes an answer with verifiable citations.
+
+**Tone.** Answers are precise by default: they use the legal term when it matters and explain it the first time. `SYSTEM_PROMPT` describes that tone and never lists words to use or avoid (a list had employers called "casero"). Whoever wants it simpler presses «Explícamelo más fácil»: `simplify.ts` rewrites that answer from its own text, and drops the result if a citation or a figure is not the same, in digits or in words. It is not stored.
 
 **Follow-ups.** The web sends the previous turn (question and short answer, `previous` in the body) with every question after the first. `follow-up.ts` has the model rewrite the new one as a complete question, and everything below works with that one; it comes back as `interpretedQuestion` (on the stream, in its own `interpreted` event before the search), is shown under the question («Hemos entendido: …») and is the `previous.question` of the next turn. If the call fails, the question is used as typed (stage `follow_up` in `ai_stages`). `ask_log` keeps the typed question. A change in what is sent goes with a change in `/privacidad/`.
 

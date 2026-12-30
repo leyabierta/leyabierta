@@ -674,6 +674,19 @@ export const RESPONSE_SCHEMAS: Record<
 			"The RAG pipeline is unavailable (OPENROUTER_API_KEY not configured). Sent as an SSE 'error' event, not a plain JSON body.",
 		),
 	},
+	"POST /v1/ask/simplify": {
+		"200": okEntry("The same answer in simpler words.", {
+			type: "object",
+			properties: { answer: { type: "string" } },
+		}),
+		"400": errorEntry("The answer sent has no citations."),
+		"429": errorEntry(
+			"Limit of this endpoint exceeded (3/min, 20/day per IP, 300/day global).",
+		),
+		"503": errorEntry(
+			"No version with the same citations and figures, or the RAG pipeline is unavailable.",
+		),
+	},
 	"GET /health": {
 		"200": okEntry("API status, build version, and total law count.", {
 			type: "object",

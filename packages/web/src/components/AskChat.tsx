@@ -155,6 +155,9 @@ export interface Turn {
 	/** Complete question the API answers, when the typed one was a follow-up. */
 	interpretedQuestion?: string;
 	response: AskResponse | null;
+	/** The answer in simpler words, once asked for. */
+	simpler?: string;
+	showSimpler?: boolean;
 	error: string | null;
 	/** "limit" = the question quota was reached (429), shown as a notice. */
 	errorKind?: "limit";
@@ -333,6 +336,120 @@ function AnswerWithCitations({
 	return renderMarkdownWithCitations(
 		streaming ? streamingText(text) : text,
 		citations,
+	);
+}
+
+/** The answer and the button that explains it in simpler words. */
+function AnswerText({
+	turn,
+	streaming,
+	onChange,
+}: {
+	turn: Turn;
+	streaming: boolean;
+	onChange: (change: Pick<Turn, "simpler" | "showSimpler">) => void;
+}) {
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState("");
+	const areaRef = useRef<HTMLDivElement>(null);
+	const textRef = useRef<HTMLDivElement>(null);
+	const response = turn.response;
+	if (!response) return null;
+	const { answer, citations, meta } = response;
+
+	function show(change: Pick<Turn, "simpler" | "showSimpler">) {
+		// Someone who is already writing or reading something else stays there.
+		// A disabled button loses the focus, so it is on the page itself.
+		const active = document.activeElement;
+		const stillHere =
+			(!active ||
+				active === document.body ||
+				areaRef.current?.contains(active)) &&
+			(areaRef.current?.getBoundingClientRect().bottom ?? 0) > 0;
+		onChange(change);
+		if (!stillHere) return;
+		// The button is below the text: go back to where it starts.
+		requestAnimationFrame(() => {
+			const box = textRef.current;
+			box?.focus({ preventScroll: true });
+			if (box && box.getBoundingClientRect().top < 80) box.scrollIntoView();
+		});
+	}
+
+	async function explain() {
+		if (turn.simpler) return show({ showSimpler: true });
+		setPending(true);
+		setError("");
+		try {
+			const res = await fetch(`${API_BASE}/v1/ask/simplify`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					question: (turn.interpretedQuestion ?? turn.question).slice(
+						0,
+						MAX_PREVIOUS_QUESTION,
+					),
+					answer,
+				}),
+			});
+			const body = (await res.json()) as {
+				answer?: string;
+				error?: string;
+				reason?: QuotaReason;
+			};
+			if (res.ok && body.answer) {
+				show({ simpler: body.answer, showSimpler: true });
+				track("answer_simplified");
+			} else {
+				setError(
+					// The general limiter answers 429 in English, without a reason.
+					body.error && (body.reason || res.status === 503)
+						? body.error
+						: res.status === 429
+							? QUOTA_FALLBACK_MESSAGES.per_minute
+							: "Ha ocurrido un error. Inténtalo de nuevo.",
+				);
+			}
+		} catch {
+			setError(
+				"No se ha podido conectar con el servidor. Comprueba tu conexión.",
+			);
+		} finally {
+			setPending(false);
+		}
+	}
+
+	const simpler = turn.showSimpler ? turn.simpler : undefined;
+	return (
+		<div ref={areaRef}>
+			<div className="ask-answer-text" ref={textRef} tabIndex={-1}>
+				<AnswerWithCitations
+					text={simpler ?? answer}
+					citations={citations}
+					streaming={streaming}
+				/>
+			</div>
+			{/* `meta.model` is empty until the answer is complete. */}
+			{meta.model && citations.length > 0 && (
+				<div className="ask-simpler">
+					<button
+						type="button"
+						className="ask-simpler-btn"
+						onClick={() => (simpler ? show({ showSimpler: false }) : explain())}
+						disabled={pending}
+					>
+						{pending
+							? "Escribiéndolo más fácil…"
+							: simpler
+								? "Ver la respuesta original"
+								: "Explícamelo más fácil"}
+					</button>
+					<span className="ask-simpler-error" role="status">
+						{error}
+					</span>
+				</div>
+			)}
+		</div>
 	);
 }
 
@@ -938,9 +1055,15 @@ export default function AskChat() {
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const bottomRef = useRef<HTMLDivElement>(null);
 	const abortRef = useRef<AbortController | null>(null);
+	/** The next change of `turns` is not a new message: stay where we are. */
+	const keepScroll = useRef(false);
 
 	useEffect(() => {
 		saveTurns(turns);
+		if (keepScroll.current) {
+			keepScroll.current = false;
+			return;
+		}
 		bottomRef.current?.scrollIntoView({ behavior: "smooth" });
 	}, [turns]);
 
@@ -1298,13 +1421,18 @@ export default function AskChat() {
 														</p>
 													</div>
 												)}
-												<div className="ask-answer-text">
-													<AnswerWithCitations
-														text={turn.response.answer}
-														citations={turn.response.citations}
-														streaming={loading && turn === lastTurn}
-													/>
-												</div>
+												<AnswerText
+													turn={turn}
+													streaming={loading && turn === lastTurn}
+													onChange={(change) => {
+														keepScroll.current = true;
+														setTurns((prev) =>
+															prev.map((t) =>
+																t.id === turn.id ? { ...t, ...change } : t,
+															),
+														);
+													}}
+												/>
 
 												{turn.response.nextQuestions &&
 													turn.response.nextQuestions.length > 0 && (

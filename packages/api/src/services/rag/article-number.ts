@@ -12,28 +12,19 @@ export const fold = (s: string) =>
 		.replace(/\s+/g, " ")
 		.trim();
 
-const WORDS: Record<string, number> = {
+/** Amounts in words, folded. "y" and "mil" are read by whoever adds them up. */
+export const CARDINALS: Record<string, number> = {
 	uno: 1,
 	un: 1,
-	primero: 1,
 	dos: 2,
-	segundo: 2,
 	tres: 3,
-	tercero: 3,
 	cuatro: 4,
-	cuarto: 4,
 	cinco: 5,
-	quinto: 5,
 	seis: 6,
-	sexto: 6,
 	siete: 7,
-	septimo: 7,
 	ocho: 8,
-	octavo: 8,
 	nueve: 9,
-	noveno: 9,
 	diez: 10,
-	decimo: 10,
 	once: 11,
 	doce: 12,
 	trece: 13,
@@ -71,6 +62,20 @@ const WORDS: Record<string, number> = {
 	setecientos: 700,
 	ochocientos: 800,
 	novecientos: 900,
+};
+
+const WORDS: Record<string, number> = {
+	...CARDINALS,
+	primero: 1,
+	segundo: 2,
+	tercero: 3,
+	cuarto: 4,
+	quinto: 5,
+	sexto: 6,
+	septimo: 7,
+	octavo: 8,
+	noveno: 9,
+	decimo: 10,
 };
 
 const SUFFIX = "(?:bis|ter|quater|quinquies|sexies|septies|octies|nonies)\\b";

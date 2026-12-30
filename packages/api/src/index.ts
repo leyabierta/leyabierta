@@ -129,12 +129,10 @@ const API_BYPASS_KEY = process.env.API_BYPASS_KEY ?? "";
 // Question quota for /v1/ask and /v1/ask/stream (cost control): per person
 // per minute and per day, plus a global daily cap. Counters live in a small
 // dedicated SQLite file so they survive deploys; see services/ask-quota.ts.
+const askQuotaPath =
+	process.env.ASK_QUOTA_DB_PATH ?? join(dirname(DB_PATH), "ask-quota.db");
 const askQuota = ragPipeline
-	? new AskQuota({
-			limits: askLimitsFromEnv(),
-			path:
-				process.env.ASK_QUOTA_DB_PATH ?? join(dirname(DB_PATH), "ask-quota.db"),
-		})
+	? new AskQuota({ limits: askLimitsFromEnv(), path: askQuotaPath })
 	: null;
 if (askQuota) {
 	const { perMinute, perDay, globalPerDay } = askQuota.limits;
@@ -143,6 +141,17 @@ if (askQuota) {
 	);
 	// Drop yesterday's counters and salt even if nobody asks today.
 	setInterval(() => askQuota.purgeStale(), 60 * 60 * 1000).unref();
+}
+
+// "Explícamelo más fácil" does not spend questions, so it has its own counters.
+const simplifyQuota = ragPipeline
+	? new AskQuota({
+			limits: { perMinute: 3, perDay: 20, globalPerDay: 300 },
+			path: join(dirname(askQuotaPath), "ask-simplify-quota.db"),
+		})
+	: null;
+if (simplifyQuota) {
+	setInterval(() => simplifyQuota.purgeStale(), 60 * 60 * 1000).unref();
 }
 
 // ── Graceful shutdown ───────────────────────────────────────────────
@@ -158,6 +167,7 @@ function shutdown(signal: string) {
 		process.stderr.write("[shutdown] drain complete, exiting\n");
 		await flushTraces();
 		askQuota?.close();
+		simplifyQuota?.close();
 		db.close();
 		process.exit(0);
 	}, 30_000);
@@ -438,7 +448,13 @@ app
 	.use(findingRoutes(dbService))
 	.use(statusRoutes(statusService))
 	.use(omnibusRoutes(dbService))
-	.use(askRoutes(ragPipeline, { quota: askQuota, bypassKey: API_BYPASS_KEY }))
+	.use(
+		askRoutes(ragPipeline, {
+			quota: askQuota,
+			simplifyQuota,
+			bypassKey: API_BYPASS_KEY,
+		}),
+	)
 	.get(
 		"/health",
 		() => {
