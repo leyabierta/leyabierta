@@ -226,6 +226,7 @@ describe("isModifierNorm", () => {
 			"Real Decreto-ley 7/2019, de 1 de marzo, de medidas urgentes en materia de vivienda y alquiler",
 			"Real Decreto-ley 3/2016, por el que se adoptan medidas en el ámbito tributario y otras medidas urgentes en materia social",
 			"Ley 31/2022, de Presupuestos Generales del Estado y otras medidas urgentes",
+			"Real Decreto-ley 1/2020, por el que se modifica la Ley de Tráfico y otras medidas urgentes",
 		]) {
 			expect(isModifierNorm(title)).toBe(true);
 		}

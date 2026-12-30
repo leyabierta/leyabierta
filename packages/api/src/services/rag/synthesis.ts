@@ -14,7 +14,11 @@
 import type { Database } from "bun:sqlite";
 import type { CitizenSummaryService } from "../citizen-summary.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
-import { defaultReasoning, type OpenRouterReasoning } from "../openrouter.ts";
+import {
+	defaultReasoning,
+	errorForLog,
+	type OpenRouterReasoning,
+} from "../openrouter.ts";
 import {
 	describeNormScope,
 	isModifierNorm,
@@ -567,10 +571,7 @@ Responde con JSON: {"tldr": "...", "next_questions": ["...", "...", "..."]}`,
 			nextQuestions: result.data.next_questions ?? [],
 		};
 	} catch (err) {
-		console.warn(
-			"generatePostSynthExtras failed:",
-			err instanceof Error ? err.message : "unknown error",
-		);
+		console.warn("generatePostSynthExtras failed:", errorForLog(err));
 		return { tldr: "", nextQuestions: [] };
 	}
 }
@@ -628,10 +629,7 @@ Responde con JSON: {"suggested_questions": ["...", "...", "..."]}`,
 		});
 		return result.data.suggested_questions ?? [];
 	} catch (err) {
-		console.warn(
-			"generateDeclinedSuggestions failed:",
-			err instanceof Error ? err.message : "unknown error",
-		);
+		console.warn("generateDeclinedSuggestions failed:", errorForLog(err));
 		return [];
 	}
 }

@@ -168,10 +168,8 @@ export async function fetchWithRetry(
 				}
 
 				if (!response.ok) {
-					const errorText = await response.text();
-					throw new Error(
-						`OpenRouter embedding API error ${response.status}: ${errorText.slice(0, 200)}`,
-					);
+					// Status only: the body can quote the text being embedded.
+					throw new Error(`OpenRouter embedding API error ${response.status}`);
 				}
 
 				return response;

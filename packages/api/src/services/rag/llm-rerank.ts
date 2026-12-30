@@ -243,7 +243,8 @@ export async function llmRerank(
 				signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
 			});
 			if (!res.ok) {
-				lastError = `${res.status}: ${(await res.text()).slice(0, 200)}`;
+				// Status only: the body can quote the request.
+				lastError = `http_${res.status}`;
 				if (isOpenRouter) {
 					recordAiError("rerank", `http_${res.status}`, model);
 				}
@@ -258,7 +259,7 @@ export async function llmRerank(
 					if (isOpenRouter) recordAiSuccess("rerank");
 					return { results, backend: label, cost };
 				}
-				lastError = `unparseable response: ${raw.slice(0, 120)}`;
+				lastError = `unparseable response, ${raw.length} characters`;
 			}
 		} catch (err) {
 			lastError = err instanceof Error ? err.message : String(err);

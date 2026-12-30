@@ -19,6 +19,7 @@ import { recordAiError, recordAiSuccess } from "../ai-health.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
 import {
 	defaultReasoning,
+	errorForLog,
 	OpenRouterError,
 	type OpenRouterReasoning,
 } from "../openrouter.ts";
@@ -217,7 +218,8 @@ export function isModifierNorm(title: string): boolean {
 	// "de servicios de pago y otras medidas urgentes": the law is about the
 	// subject it names first, so it is not a modifier for that reason alone.
 	const tail = t.indexOf("otras medidas urgentes");
-	const namesSubjectFirst = tail >= 0 && !t.slice(0, tail).includes("medidas");
+	const namesSubjectFirst =
+		tail >= 0 && !/medidas|modific/.test(t.slice(0, tail));
 	return (
 		t.includes("presupuestos generales") ||
 		(t.includes("medidas urgentes") && !namesSubjectFirst) ||
@@ -345,10 +347,7 @@ Responde SOLO con JSON.`,
 		if (err instanceof OpenRouterError) {
 			recordAiError("analyzer", err.code, model);
 		}
-		console.warn(
-			"analyzeQuery LLM failed, using fallback:",
-			err instanceof Error ? err.message : "unknown",
-		);
+		console.warn("analyzeQuery LLM failed, using fallback:", errorForLog(err));
 		const lowerQ = question.toLowerCase();
 		const temporalKeywords = [
 			"cambio",

@@ -116,3 +116,24 @@ describe.if(LLM_BACKEND === "openrouter")("refused AI requests", () => {
 		expect(aiStagesHealth().rerank.client_errors).toBe(0);
 	});
 });
+
+describe("logs", () => {
+	it("a failed analysis logs its code, never words of the question", async () => {
+		const realFetch = globalThis.fetch;
+		const realWarn = console.warn;
+		const lines: string[] = [];
+		console.warn = (...args: unknown[]) => lines.push(args.join(" "));
+		globalThis.fetch = (async () =>
+			Response.json({
+				choices: [{ message: { content: '{"keywords": ["divorcio de Ana' } }],
+			})) as unknown as typeof fetch;
+		try {
+			await analyzeQuery("k", "¿Puedo pedir el divorcio de Ana?");
+		} finally {
+			globalThis.fetch = realFetch;
+			console.warn = realWarn;
+		}
+		expect(lines.join("\n")).toContain("json_parse");
+		expect(lines.join("\n")).not.toContain("Ana");
+	});
+});

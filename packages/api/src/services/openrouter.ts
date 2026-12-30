@@ -17,8 +17,7 @@ import {
  * reform summaries REFORM_SUMMARIES_MODEL. Override with CONTENT_LLM_MODEL (any
  * OpenRouter chat model id that supports JSON-schema structured outputs).
  * `packages/pipeline/src/scripts/generate-citizen-tags.ts` reads the same
- * env var with the same default. `contentLlmEndpoint` below keeps its own
- * default: its requests do not carry the privacy routing field.
+ * env var with the same default.
  */
 export const CONTENT_LLM_MODEL =
 	process.env.CONTENT_LLM_MODEL || DEFAULT_CHAT_MODEL;
@@ -68,7 +67,7 @@ export function contentLlmEndpoint(
 	if (!baseUrl) {
 		return {
 			apiKey: env.OPENROUTER_API_KEY,
-			model: env.CONTENT_LLM_MODEL || "google/gemini-2.5-flash-lite",
+			model: env.CONTENT_LLM_MODEL || DEFAULT_CHAT_MODEL,
 			extraBody: {},
 		};
 	}
@@ -174,6 +173,16 @@ export class OpenRouterError extends Error {
 		super(message);
 		this.name = "OpenRouterError";
 	}
+}
+
+/**
+ * What may be logged about a failed call that carried a citizen's question:
+ * the code only. The message can quote the model's reply or the provider's
+ * error, and both can repeat words of the question.
+ */
+export function errorForLog(err: unknown): string {
+	if (err instanceof OpenRouterError) return err.code;
+	return err instanceof Error ? err.message : "unknown";
 }
 
 export interface StreamDelta {

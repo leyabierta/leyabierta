@@ -4,6 +4,7 @@
 
 import { Elysia, t } from "elysia";
 import type { AskQuota, AskQuotaDecision } from "../services/ask-quota.ts";
+import { OpenRouterError } from "../services/openrouter.ts";
 import type { RagPipeline } from "../services/rag/pipeline.ts";
 import { getQuotaClientIp, hasBypassKey } from "../services/rate-limiter.ts";
 
@@ -121,7 +122,10 @@ export function askRoutes(
 					set.headers["Cache-Control"] = "no-store";
 					return result;
 				} catch (err) {
-					console.error("RAG pipeline error:", err);
+					console.error(
+						"RAG pipeline error:",
+						err instanceof OpenRouterError ? err.code : err,
+					);
 					set.status = 500;
 					return {
 						error: "Error procesando la pregunta. Inténtalo de nuevo.",
@@ -269,7 +273,10 @@ export function askRoutes(
 							// once `.return()` unwinds it. None of that is a pipeline
 							// failure; only log when the client is still actually there.
 							if (!cancelled) {
-								console.error("RAG stream error:", err);
+								console.error(
+									"RAG stream error:",
+									err instanceof OpenRouterError ? err.code : err,
+								);
 								send(
 									`event: error\ndata: ${JSON.stringify({ error: "Error procesando la pregunta." })}\n\n`,
 								);
