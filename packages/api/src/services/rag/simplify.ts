@@ -172,6 +172,7 @@ export async function simplifyAnswer(
 		"unfaithful",
 		"Simpler answer is not the same",
 	);
+	// Not SYNTHESIS_REASONING: that one is off because of its "checks" field.
 	const reasoning = defaultReasoning(SYNTHESIS_MODEL);
 	for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
 		try {

@@ -18,6 +18,7 @@
 import type { Database } from "bun:sqlite";
 import { parseInlineCitations } from "../../../../shared/src/inline-citations.ts";
 import { CitizenSummaryService } from "../citizen-summary.ts";
+import { errorForLog } from "../openrouter.ts";
 import {
 	bm25HybridSearch,
 	ensureBlocksFts,
@@ -217,7 +218,7 @@ export class RagPipeline {
 			};
 		} catch (err) {
 			trace.end({
-				error: err instanceof Error ? err.message : String(err),
+				error: errorForLog(err),
 				latencyMs: Date.now() - start,
 			});
 			throw err;
@@ -736,7 +737,7 @@ export class RagPipeline {
 			};
 		} catch (err) {
 			trace.end({
-				error: err instanceof Error ? err.message : String(err),
+				error: errorForLog(err),
 				latencyMs: Date.now() - start,
 			});
 			throw err;
