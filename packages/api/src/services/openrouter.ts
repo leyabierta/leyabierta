@@ -136,6 +136,14 @@ export interface OpenRouterOptions {
 	jsonResponse?: boolean;
 	jsonSchema?: { name: string; schema: Record<string, unknown> };
 	/**
+	 * Ask for `jsonSchema` as a required tool call instead of a JSON response.
+	 * gpt-6-luna often spends the whole token limit reasoning when asked for
+	 * JSON output, and returns nothing; as a tool call it answers.
+	 */
+	asTool?: boolean;
+	/** Retries after a failed attempt; default 2. */
+	maxRetries?: number;
+	/**
 	 * OpenRouter unified reasoning control, sent as-is when set. Used for
 	 * reasoning models (e.g. openai/gpt-6-luna → { effort: "minimal" }) so
 	 * citizen-facing latency stays low. Omitted → provider default.
@@ -327,6 +335,8 @@ export async function callOpenRouter<T>(
 		maxTokens = 4000,
 		jsonResponse = true,
 		jsonSchema,
+		asTool = false,
+		maxRetries = MAX_RETRIES,
 		reasoning,
 		baseUrl,
 		extraBody,
@@ -343,7 +353,7 @@ export async function callOpenRouter<T>(
 
 	let lastError: Error | null = null;
 
-	for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+	for (let attempt = 0; attempt <= maxRetries; attempt++) {
 		if (attempt > 0) {
 			const delay = backoffMs(attempt);
 			await new Promise((r) => setTimeout(r, delay));
@@ -365,22 +375,35 @@ export async function callOpenRouter<T>(
 					...(reasoning ? { reasoning } : {}),
 					// OpenRouter-only routing field; custom endpoints don't know it.
 					...(baseUrl ? {} : openRouterProviderField()),
-					...(jsonSchema
+					...(jsonSchema && asTool
 						? {
-								response_format: {
-									type: "json_schema",
-									json_schema: {
-										name: jsonSchema.name,
-										strict: true,
-										schema: jsonSchema.schema,
+								tools: [
+									{
+										type: "function",
+										function: {
+											name: jsonSchema.name,
+											parameters: jsonSchema.schema,
+										},
 									},
-								},
-								// OpenRouter-only plugin; other endpoints may reject it.
-								...(baseUrl ? {} : { plugins: [{ id: "response-healing" }] }),
+								],
+								tool_choice: "required",
 							}
-						: jsonResponse
-							? { response_format: { type: "json_object" } }
-							: {}),
+						: jsonSchema
+							? {
+									response_format: {
+										type: "json_schema",
+										json_schema: {
+											name: jsonSchema.name,
+											strict: true,
+											schema: jsonSchema.schema,
+										},
+									},
+									// OpenRouter-only plugin; other endpoints may reject it.
+									...(baseUrl ? {} : { plugins: [{ id: "response-healing" }] }),
+								}
+							: jsonResponse
+								? { response_format: { type: "json_object" } }
+								: {}),
 					...(extraBody ?? {}),
 				}),
 			});
@@ -414,14 +437,23 @@ export async function callOpenRouter<T>(
 				prompt_tokens?: number;
 				completion_tokens?: number;
 			};
-			choices?: Array<{ message?: { content?: string } }>;
+			choices?: Array<{
+				message?: {
+					content?: string;
+					tool_calls?: Array<{ function?: { arguments?: string } }>;
+				};
+			}>;
 			error?: { code?: number | string; message?: string };
 		};
 		const usage = rawData.usage ?? {};
 		if (process.env.DEBUG_OPENROUTER) {
 			console.log("    DEBUG openrouter usage:", JSON.stringify(usage));
 		}
-		const resultText = rawData.choices?.[0]?.message?.content ?? "";
+		const message = rawData.choices?.[0]?.message;
+		const resultText =
+			(asTool
+				? message?.tool_calls?.[0]?.function?.arguments
+				: message?.content) ?? "";
 
 		if (!resultText) {
 			// OpenRouter reports some upstream failures (e.g. a 429 rate limit)

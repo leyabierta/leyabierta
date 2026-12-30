@@ -7,6 +7,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { articleLabel } from "./article-number.ts";
 
 export interface ArticleVersion {
 	date: string;
@@ -169,8 +170,8 @@ export function buildTemporalEvidence(
 
 	for (const ctx of contexts) {
 		const header = ctx.hasChanges
-			? `[${ctx.normId}, ${ctx.blockTitle}]\n${ctx.changeSummary}\nTEXTO VIGENTE:`
-			: `[${ctx.normId}, ${ctx.blockTitle}]`;
+			? `[${ctx.normId}, ${articleLabel(ctx.blockTitle)}]\n${ctx.changeSummary}\nTEXTO VIGENTE:`
+			: `[${ctx.normId}, ${articleLabel(ctx.blockTitle)}]`;
 		let chunk = `${header}\n${ctx.currentText}\n\n`;
 
 		if (Math.ceil(chunk.length / 4) > maxTokens) {

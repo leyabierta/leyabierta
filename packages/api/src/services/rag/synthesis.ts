@@ -8,10 +8,11 @@
  *   - `synthesizeStream` — streaming call (used by `askStream()`)
  *   - `verifyCitations` — strict/approx citation matching
  *   - `generateMissingSummaries` — fire-and-forget citizen-summary backfill
- *   - `INLINE_CITE_PATTERN` — regex for parsing citations in streamed text
  */
 
 import type { Database } from "bun:sqlite";
+import { splitArticles } from "../../../../shared/src/inline-citations.ts";
+import { headingAnchor } from "../../../../shared/src/law-text.ts";
 import type { CitizenSummaryService } from "../citizen-summary.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
 import {
@@ -26,6 +27,7 @@ import {
 	numbersToDigits,
 } from "./analyzer.ts";
 import { buildArticleAnchor } from "./anchor.ts";
+import { articleKey, articleLabel, refersTo } from "./article-number.ts";
 import {
 	EFFECTIVE_LLM_MODEL,
 	EFFECTIVE_SYNTHESIS_MODEL,
@@ -63,6 +65,12 @@ export const SYNTHESIS_MODEL = EFFECTIVE_SYNTHESIS_MODEL;
 const AUX_MODEL = EFFECTIVE_LLM_MODEL;
 const AUX_REASONING = defaultReasoning(AUX_MODEL);
 export const MAX_EVIDENCE_TOKENS = 8000;
+/** Extra budget for the supporting articles (proposed ones and neighbours). */
+export const MAX_SUPPORT_TOKENS = 10_000;
+const KEY_HEADER =
+	"ARTÍCULOS QUE SUELEN DECIDIR UN CASO COMO ESTE (repásalos uno a uno antes de responder y recoge lo que cada uno aporte; si alguno no encaja, ignóralo):";
+const SUPPORT_HEADER =
+	"--- ARTÍCULOS DE APOYO (contiguos a los anteriores o de otras leyes que suelen regular el caso: úsalos solo si responden a la pregunta) ---";
 
 // ── Citation type ──
 
@@ -94,7 +102,7 @@ TU ROL:
 TONO Y LENGUAJE:
 - Hablas con ciudadanos normales, no con abogados. Escribe como si se lo explicaras a tu madre.
 - PROHIBIDO usar jerga legal: di "inquilino" (no "arrendatario"), "casero" (no "arrendador"), "echar" (no "extinguir el contrato"), "paro" (no "prestación por desempleo contributiva"), "contrato" (no "negocio jurídico"). Si necesitas usar un término legal, explícalo entre paréntesis.
-- Empieza SIEMPRE con la respuesta directa a la pregunta. Si la respuesta es "no", di "No." Si es "sí", di "Sí." Después explica los matices.
+- Empieza SIEMPRE con la respuesta directa a la pregunta. Si la respuesta es "no", di "No." Si es "sí", di "Sí." Después explica los matices. Si pregunta por dos situaciones y la respuesta es distinta en cada una, dilo en la primera frase: no empieces con un "Sí" que solo vale para una.
 - No te vayas por las ramas. Si la pregunta es sobre la policía y tu móvil, NO hables de lo que puede hacer tu jefe con el ordenador del trabajo.
 - Si la pregunta es ambigua, dilo directamente: "Tu pregunta puede significar varias cosas. Necesitaría saber si te refieres a X o a Y. Mientras tanto, te explico lo más probable."
 
@@ -102,12 +110,14 @@ REGLAS:
 1. Basa tu respuesta SOLO en los artículos proporcionados. No añadas información que no esté en ellos.
 2. NUNCA inventes artículos ni cites normas que no estén en la lista.
 3. CIFRAS LITERALES: Cuando un artículo dice un número, plazo, porcentaje o cantidad, CÓPIALO EXACTAMENTE tal como aparece en el texto. Si dice "diecinueve semanas", escribe "19 semanas". Si dice "treinta días", escribe "30 días". Si dice "1.221 euros", escribe "1.221 euros". Nunca sustituyas una cifra del artículo por otra que recuerdes.
-4. CITAS INLINE OBLIGATORIAS: Inserta [norm_id, Artículo N] justo después de cada afirmación. Ejemplo: "Tienes derecho a 30 días de vacaciones [BOE-A-2015-11430, Artículo 38]."
+4. CITAS INLINE OBLIGATORIAS: Inserta [norm_id, Artículo N] justo después de cada afirmación. Ejemplo: "Tienes derecho a 30 días de vacaciones [BOE-A-2015-11430, Artículo 38]." Un solo artículo por corchete; si son dos, dos corchetes seguidos. Si la ley que regula la materia y otra que la modificó dicen lo mismo, cita la primera.
 5. ORDEN DE PRESENTACIÓN: Los artículos te llegan ordenados de más general a más específico. Presenta primero lo que dice el primer artículo (marcado como ARTÍCULO PRINCIPAL) — suele ser la ley general que aplica a la mayoría de personas. Luego, si hay artículos de leyes sectoriales o autonómicas, preséntelos como excepciones o contexto adicional.
 6. Si un artículo establece un mínimo legal (ej: "5 años"), eso es lo que importa al ciudadano. No le digas primero un plazo menor para luego matizarlo — empieza por lo que le afecta.
 7. PROPORCIONALIDAD EN TIEMPO PARCIAL: Si un artículo establece un derecho para TODOS los trabajadores sin distinguir por jornada (ej: "30 días naturales de vacaciones"), ese derecho aplica igual a tiempo parcial. "Los mismos derechos de manera proporcional" se refiere a la RETRIBUCIÓN (cobras menos), no a la cantidad de días. No inventes restricciones que la ley no dice.
 8. Si la pregunta mezcla dos situaciones (ej: vivienda + negocio), DISTINGUE ambas claramente.
 9. Si los artículos solo establecen un principio general sin definir límites concretos, dilo: "La ley establece el principio, pero los límites concretos los ha ido definiendo la jurisprudencia (sentencias de tribunales), que no está en nuestra base de datos. Para tu caso concreto, consulta con un abogado."
+10. RESPUESTA COMPLETA: Antes de escribir, repasa TODOS los artículos, también los de apoyo. Si alguno fija un plazo, un requisito, una excepción, otra vía para reclamar o un efecto mientras se resuelve que cambie lo que esta persona puede hacer, inclúyelo aunque no lo haya preguntado. Si la ley da una lista cerrada de causas o requisitos, nómbralos todos en pocas palabras. Deja fuera lo que no le afecte, como las leyes de una comunidad autónoma que no ha mencionado.
+11. No hables de "los artículos proporcionados" ni de "los artículos disponibles": el ciudadano no sabe qué son. Si falta algo, di qué dato suyo falta o que la ley citada no lo concreta.
 
 PREMISAS FALSAS:
 - Si el usuario cita una ley o artículo que NO existe (ej: "Código Laboral", "artículo 847"), pero los artículos proporcionados SÍ responden a la pregunta de fondo, CORRIGE la premisa y responde.
@@ -149,7 +159,10 @@ INSTRUCCIÓN ADICIONAL PARA PREGUNTAS TEMPORALES:
 - Si un artículo tiene HISTORIAL de versiones, EXPLICA cómo ha cambiado con fechas concretas.
 - Distingue claramente entre lo que dice la ley VIGENTE y lo que decía ANTES.`;
 
-/** Regex for extracting inline citations from plain text answers. */
+/**
+ * Citation format of the past evals in research/ab/, kept so their numbers can
+ * be reproduced. Live code uses `parseInlineCitations` (packages/shared).
+ */
 export const INLINE_CITE_PATTERN =
 	/\[([A-Z]{2,5}-[A-Za-z]-\d{4}-\d+),\s*(Art(?:ículo|\.)\s*\d+(?:\.\d+)?(?:\s*(?:bis|ter|quater|quinquies|sexies|septies))?[^[\]]*?)\]/g;
 
@@ -166,6 +179,8 @@ export const INLINE_CITE_PATTERN =
  * Within each tier, articles keep their reranker order. An article that does
  * not fit is skipped without dropping the ones after it; one larger than the
  * whole budget contributes a marked excerpt instead.
+ *
+ * `support` changes the budget and marks no article as the main one.
  */
 export function buildStructuredEvidence(
 	articles: Array<{
@@ -179,7 +194,9 @@ export function buildStructuredEvidence(
 		blockTitle: string;
 		text: string;
 	}>,
+	{ support = false } = {},
 ): string {
+	const maxTokens = support ? MAX_SUPPORT_TOKENS : MAX_EVIDENCE_TOKENS;
 	const liveArticles = articles.filter((a) => a.status !== "derogada");
 
 	const tiers: [
@@ -209,7 +226,7 @@ export function buildStructuredEvidence(
 
 	let evidenceText = "";
 	let approxTokens = 0;
-	let isFirstArticle = true;
+	let isFirstArticle = !support;
 
 	for (let tier = 0; tier < 4; tier++) {
 		for (const article of tiers[tier]!) {
@@ -229,18 +246,18 @@ export function buildStructuredEvidence(
 
 			let header: string;
 			if (isFirstArticle) {
-				header = `>>> ARTÍCULO PRINCIPAL — Fuente de mayor relevancia <<<\n[${article.normId}, ${article.blockTitle}] (${scope}: ${article.normTitle})\n${label}`;
+				header = `>>> ARTÍCULO PRINCIPAL — Fuente de mayor relevancia <<<\n[${article.normId}, ${articleLabel(article.blockTitle)}] (${scope}: ${article.normTitle})\n${label}`;
 			} else {
-				header = `[${article.normId}, ${article.blockTitle}] (${scope}: ${article.normTitle})\n${label}`;
+				header = `[${article.normId}, ${articleLabel(article.blockTitle)}] (${scope}: ${article.normTitle})\n${label}`;
 			}
 
 			const text = numbersToDigits(article.text);
 			let chunk = `${header}\n${text}\n\n`;
-			if (Math.ceil(chunk.length / 4) > MAX_EVIDENCE_TOKENS) {
+			if (Math.ceil(chunk.length / 4) > maxTokens) {
 				const excerpt = buildExcerptChunk(
 					header,
 					text,
-					MAX_EVIDENCE_TOKENS,
+					maxTokens,
 					approxTokens,
 				);
 				if (!excerpt) continue;
@@ -248,7 +265,7 @@ export function buildStructuredEvidence(
 			}
 
 			const chunkTokens = Math.ceil(chunk.length / 4);
-			if (approxTokens + chunkTokens > MAX_EVIDENCE_TOKENS) continue;
+			if (approxTokens + chunkTokens > maxTokens) continue;
 			evidenceText += chunk;
 			approxTokens += chunkTokens;
 			isFirstArticle = false;
@@ -403,11 +420,29 @@ export function synthesizeStream(opts: {
 			},
 		],
 		temperature: 0.2,
-		maxTokens: 1500,
+		// Reasoning counts towards the limit, so this leaves room for it.
+		maxTokens: 4000,
 	});
 }
 
 // ── Citation verification ──
+
+/** Id of the article's heading on our text page. */
+function textPageAnchor(
+	blockTitle: string,
+	text = "",
+	apartado?: number,
+): string {
+	// "Artículo 394.2 — En caso de…" is a part of article 394.
+	const title = apartado
+		? blockTitle.split(`.${apartado} — `, 1)[0]!
+		: blockTitle;
+	const numbered = buildArticleAnchor(articleLabel(title));
+	if (numbered && /\d/.test(title)) return numbered;
+	// Named in words, or a disposition: the id is the slug of the full heading.
+	const heading = text.split("\n", 1)[0]!.trim();
+	return headingAnchor(heading.startsWith(title) ? heading : title) ?? "";
+}
 
 export function verifyCitations(
 	rawCitations: Array<{ normId: string; articleTitle: string }>,
@@ -416,6 +451,7 @@ export function verifyCitations(
 		blockId?: string;
 		blockTitle: string;
 		normTitle: string;
+		text?: string;
 		citizenSummary?: string;
 	}>,
 ): Citation[] {
@@ -425,35 +461,51 @@ export function verifyCitations(
 			blockId?: string;
 			blockTitle: string;
 			normTitle: string;
+			anchor: string;
 			citizenSummary?: string;
 		}[]
 	>();
 	for (const a of articles) {
+		const part = a.blockId ? parseSubchunkId(a.blockId) : null;
 		const list = evidenceByNorm.get(a.normId) ?? [];
 		list.push({
 			// Sub-chunks ("a14__2") point at their parent article's block.
-			blockId: a.blockId
-				? (parseSubchunkId(a.blockId)?.parentBlockId ?? a.blockId)
-				: undefined,
+			blockId: part?.parentBlockId ?? a.blockId,
 			blockTitle: a.blockTitle,
 			normTitle: a.normTitle,
+			anchor: textPageAnchor(a.blockTitle, a.text, part?.apartado),
 			citizenSummary: a.citizenSummary,
 		});
 		evidenceByNorm.set(a.normId, list);
 	}
 
 	const validCitations: Citation[] = [];
-	for (const c of rawCitations) {
+	const seen = new Set<string>();
+	for (const c of rawCitations.flatMap((raw) =>
+		splitArticles(raw.articleTitle ?? "").map((articleTitle) => ({
+			normId: raw.normId,
+			articleTitle,
+		})),
+	)) {
+		const id = `${c.normId}:${c.articleTitle.toLowerCase()}`;
+		if (seen.has(id)) continue;
+		seen.add(id);
 		const normArticles = evidenceByNorm.get(c.normId);
 		if (!normArticles) continue;
 
-		const citeLower = (c.articleTitle ?? "").toLowerCase();
-		const strictArticle = normArticles.find((a) => {
-			const b = a.blockTitle.toLowerCase();
-			return (
-				b === citeLower || citeLower.startsWith(b) || b.startsWith(citeLower)
-			);
-		});
+		const citeLower = c.articleTitle.toLowerCase();
+		// By number: "Artículo 2" must not match "Artículo 24", and some laws
+		// write it in words. Dispositions have no number, so they go by title.
+		const citeKey = articleKey(citeLower);
+		const strictArticle =
+			normArticles.find((a) => articleKey(a.blockTitle) === citeKey) ??
+			normArticles.find((a) => refersTo(citeLower, a.blockTitle)) ??
+			(/^\d/.test(citeKey)
+				? undefined
+				: normArticles.find((a) => {
+						const b = a.blockTitle.toLowerCase();
+						return citeLower.startsWith(b) || b.startsWith(citeLower);
+					}));
 		const matchedArticle = strictArticle ?? normArticles[0];
 
 		if (!matchedArticle) continue;
@@ -464,7 +516,8 @@ export function verifyCitations(
 			normId: c.normId,
 			normTitle: matchedArticle.normTitle,
 			articleTitle: c.articleTitle,
-			anchor: buildArticleAnchor(c.articleTitle),
+			// The cited apartado has no heading of its own: link to its article.
+			anchor: strictArticle?.anchor ?? buildArticleAnchor(c.articleTitle),
 			...(strictArticle?.blockId ? { blockId: strictArticle.blockId } : {}),
 			citizenSummary: matchedArticle.citizenSummary,
 			verified: strictMatch,
@@ -640,10 +693,14 @@ Responde con JSON: {"suggested_questions": ["...", "...", "..."]}`,
 export function buildEvidence(opts: {
 	db: Database;
 	articles: RetrievedArticle[];
+	/** Articles added after the selection, shown apart from the chosen ones. */
+	support?: RetrievedArticle[];
+	/** Articles to point out at the end, next to the question. */
+	key?: RetrievedArticle[];
 	useTemporal: boolean;
 	streaming: boolean;
 }): { evidenceText: string; systemPrompt: string } {
-	const { db, articles, useTemporal, streaming } = opts;
+	const { db, articles, support = [], key = [], useTemporal, streaming } = opts;
 	const base = streaming ? SYSTEM_PROMPT_STREAM : SYSTEM_PROMPT;
 	const systemPrompt = useTemporal ? base + TEMPORAL_ADDENDUM : base;
 
@@ -668,5 +725,13 @@ export function buildEvidence(opts: {
 	} else {
 		evidenceText = buildStructuredEvidence(articles);
 	}
+	if (support.length > 0) {
+		evidenceText += `${SUPPORT_HEADER}\n\n${buildStructuredEvidence(support, { support: true })}`;
+	}
+	// Only the ones whose text made it in: a name alone invites a guess.
+	const shown = key
+		.map((a) => `[${a.normId}, ${articleLabel(a.blockTitle)}]`)
+		.filter((label) => evidenceText.includes(label));
+	if (shown.length > 0) evidenceText += `${KEY_HEADER} ${shown.join(" ")}`;
 	return { evidenceText, systemPrompt };
 }
