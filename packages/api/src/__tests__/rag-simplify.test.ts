@@ -105,6 +105,12 @@ describe("a simpler answer says the same", () => {
 		expect(same("Un 20 por 100.", "Un 20 %.")).toBe(true);
 		expect(same("Un veinte por ciento.", "Un 20 %.")).toBe(true);
 		expect(same("Avisa.", "Envía un aviso.")).toBe(true);
+		expect(same("Entre dos y tres años.", "De 2 años a 3 años.")).toBe(true);
+		expect(same("Son 3 mil euros.", "Son 3.000 €.")).toBe(true);
+		expect(
+			same("Son quince, treinta o sesenta días.", "15, 30 o 60 días."),
+		).toBe(true);
+		expect(same("El constructor responde.", "Responde la empresa.")).toBe(true);
 	});
 
 	test("not when a citation is lost, changed or added", () => {
@@ -121,6 +127,8 @@ describe("a simpler answer says the same", () => {
 		expect(same("Un 20 %.", "Un 10 %.")).toBe(false);
 		expect(same("Un 20 %.", "Un 20.")).toBe(false);
 		expect(same("Tienes un mes.", "Tienes tres meses.")).toBe(false);
+		expect(same("Tienes 3 meses.", "Tienes 3 años.")).toBe(false);
+		expect(same("Entre dos y tres años.", "Son cinco años.")).toBe(false);
 		expect(same("Paga la mitad.", "Paga el doble.")).toBe(false);
 		expect(same("Tienes un plazo.", "Tienes un plazo [90 días].")).toBe(false);
 	});

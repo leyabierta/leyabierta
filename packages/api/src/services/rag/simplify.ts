@@ -32,16 +32,36 @@ function citedArticles(text: string): Set<string> {
 	);
 }
 
-const UNIT = /^(?:dias?|semanas?|mes(?:es)?|anos?|horas?|mensualidad(?:es)?)$/;
+const UNIT =
+	/^(?:dias?|semanas?|mes(?:es)?|anos?|horas?|mensualidad(?:es)?|euros?|€)$/;
 const FRACTION = /^(?:mitad|doble|triple|tercio)s?$/;
 
-/** Every amount in the text, the same whether in digits or in words. */
+/** "meses" and "mensualidad" are "mes"; nothing if the word is not a unit. */
+function unitOf(word: string): string {
+	if (!UNIT.test(word)) return "";
+	if (word === "€") return "eur";
+	return word.startsWith("mens") ? "mes" : word.slice(0, 3);
+}
+
+function cardinal(token: string): number | undefined {
+	const word = token.replace(/cientas$/, "cientos").replace(/una$/, "un");
+	// "constructor" is a word in an answer, and a property of every object.
+	return Object.hasOwn(CARDINALS, word) ? CARDINALS[word] : undefined;
+}
+
+/** "treinta y seis" is one number; "dos y tres" are two. */
+const takesUnits = (total: number) => total % 100 >= 30 && total % 10 === 0;
+
+/**
+ * Every amount in the text with its unit, if it has one next to it ("3 mes",
+ * "20%", "2"), the same whether in digits or in words.
+ */
 export function figures(text: string): Set<string> {
 	let plain = text;
+	// From the end, so that the positions of the others stay valid.
 	for (const { index, length } of parseInlineCitations(text).reverse()) {
 		plain = `${plain.slice(0, index)} ${plain.slice(index + length)}`;
 	}
-	const found = new Set<string>();
 	const tokens =
 		fold(
 			plain
@@ -49,27 +69,62 @@ export function figures(text: string): Set<string> {
 				.replace(/^\s*\d+[.)]\s/gm, "")
 				.replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1")
 				.replace(/\s*(?:%|por\s+(?:100|cien(?:to)?)\b)/gi, "% "),
-		).match(/\d+(?:[.,]\d+)*%?|[a-z]+|%/g) ?? [];
+		).match(/\d+(?:[.,]\d+)*%?|[a-z]+|[%€.,;:()]/g) ?? [];
+
+	const found = new Set<string>();
 	let total: number | null = null;
+	const close = (next: string) => {
+		// "veinte por ciento" is the same as "20 %".
+		if (total !== null)
+			found.add(next === "%" ? `${total}%` : `${total} ${unitOf(next)}`.trim());
+		total = null;
+	};
 	for (const [i, token] of tokens.entries()) {
 		const next = tokens[i + 1] ?? "";
-		const amount =
-			CARDINALS[token.replace(/cientas$/, "cientos").replace(/una$/, "un")];
-		if (token === "mil") total = (total || 1) * 1000;
-		// "un" is an amount in "un mes", not in "un aviso".
-		else if (amount === 1 && total === null && !UNIT.test(next)) continue;
-		else if (amount !== undefined) total = (total ?? 0) + amount;
-		else if (token === "y" && total !== null && CARDINALS[next]) continue;
-		else {
-			// "veinte por ciento" is the same as "20 %".
-			if (total !== null) found.add(`${total}${token === "%" ? token : ""}`);
-			total = null;
-			if (/^\d/.test(token)) found.add(token);
+		const amount = cardinal(token);
+		if (token === "mil") {
+			total = (total || 1) * 1000;
+		} else if (amount !== undefined) {
+			const joins: boolean =
+				total !== null &&
+				(tokens[i - 1] === "y"
+					? takesUnits(total) && amount < 10
+					: total % (amount < 100 ? 100 : 1000) === 0);
+			if (joins) {
+				total = (total ?? 0) + amount;
+				continue;
+			}
+			close(token);
+			// "un" is an amount in "un mes", not in "un aviso".
+			if (amount !== 1 || UNIT.test(next)) total = amount;
+		} else if (token === "y" && total !== null && takesUnits(total)) {
+			if ((cardinal(next) ?? 10) >= 10) close(token);
+		} else {
+			close(token);
+			// "3 mil" is still one number.
+			if (/^\d+$/.test(token)) total = Number(token);
+			else if (/^\d/.test(token)) found.add(`${token} ${unitOf(next)}`.trim());
 			else if (FRACTION.test(token)) found.add(token.replace(/s$/, ""));
 		}
 	}
-	if (total !== null) found.add(String(total));
+	close("");
 	return found;
+}
+
+/**
+ * The figures of `a` that are not in `b`. One without a unit is the same with
+ * any: "entre 2 y 3 años" is "de 2 años a 3 años", but 3 months are not 3 years.
+ */
+function missing(a: Set<string>, b: Set<string>): Set<string> {
+	const others = [...b].map((figure) => figure.split(" "));
+	return new Set(
+		[...a].filter((figure) => {
+			const [amount, unit] = figure.split(" ");
+			return !others.some(
+				([n, u]) => n === amount && (!unit || !u || unit === u),
+			);
+		}),
+	);
 }
 
 export const hasCitations = (text: string) =>
@@ -91,8 +146,8 @@ export function keepsTheFacts(
 	return (
 		before.size === after.size &&
 		before.isSupersetOf(after) &&
-		written.isSubsetOf(amounts) &&
-		amounts.difference(figures(question)).isSubsetOf(written)
+		missing(written, amounts).size === 0 &&
+		missing(missing(amounts, written), figures(question)).size === 0
 	);
 }
 
