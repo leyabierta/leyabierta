@@ -214,7 +214,7 @@ export type NanMessage = OpenRouterMessage;
  */
 export async function* callNanStream(
 	apiKey: string,
-	options: Omit<OpenRouterOptions, "jsonResponse" | "jsonSchema"> & {
+	options: Omit<OpenRouterOptions, "jsonResponse"> & {
 		disableThinking?: boolean;
 	},
 ): AsyncGenerator<StreamDelta | StreamDone> {
@@ -223,6 +223,7 @@ export async function* callNanStream(
 		messages,
 		temperature = 0.2,
 		maxTokens = 4000,
+		jsonSchema,
 		disableThinking = true,
 	} = options;
 
@@ -251,6 +252,18 @@ export async function* callNanStream(
 					temperature,
 					max_tokens: maxTokens,
 					stream: true,
+					...(jsonSchema
+						? {
+								response_format: {
+									type: "json_schema",
+									json_schema: {
+										name: jsonSchema.name,
+										strict: true,
+										schema: jsonSchema.schema,
+									},
+								},
+							}
+						: {}),
 					...(disableThinking
 						? { chat_template_kwargs: { enable_thinking: false } }
 						: {}),

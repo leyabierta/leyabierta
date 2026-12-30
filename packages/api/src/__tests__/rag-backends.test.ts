@@ -66,9 +66,9 @@ describe("resolveRerankBackend", () => {
 });
 
 describe("resolveSynthesisReasoning", () => {
-	it("uses minimal effort for OpenAI reasoning models by default", () => {
+	it("turns reasoning off for OpenAI models by default", () => {
 		expect(resolveSynthesisReasoning("openai/gpt-6-luna", {})).toEqual({
-			effort: "minimal",
+			effort: "none",
 		});
 	});
 
@@ -88,8 +88,7 @@ describe("resolveSynthesisReasoning", () => {
 
 	it("'none' sends effort none explicitly (omitting it = provider default)", () => {
 		// Verified on OpenRouter 2026-09-23: gpt-6-luna with no `reasoning`
-		// field spent 39 reasoning tokens on a one-line question (default
-		// effort "medium"); with effort "none" or "minimal" it spent 0.
+		// field reasons at its default effort, "medium".
 		for (const v of ["none", "off", " NONE "]) {
 			expect(
 				resolveSynthesisReasoning("openai/gpt-6-luna", {
@@ -107,11 +106,11 @@ describe("resolveSynthesisReasoning", () => {
 		).toBeUndefined();
 	});
 
-	it("falls back to the model default on unknown values", () => {
+	it("falls back to the synthesis default on unknown values", () => {
 		expect(
 			resolveSynthesisReasoning("openai/gpt-6-luna", {
 				OPENROUTER_SYNTHESIS_REASONING: "max",
 			}),
-		).toEqual({ effort: "minimal" });
+		).toEqual({ effort: "none" });
 	});
 });

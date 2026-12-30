@@ -28,8 +28,9 @@
  *     The OpenRouter chat model for the query analyzer and the auxiliary
  *     calls (post-synthesis tldr/next_questions in streaming mode,
  *     declined-suggestions). openai/* models: reasoning off for the
- *     analyzer (a citizen waits on it), effort "minimal" for the rest.
- *     An openai/* override must accept reasoning effort "none".
+ *     analyzer and synthesis (a citizen waits on them), effort "minimal"
+ *     for the auxiliary calls. An openai/* override must accept reasoning
+ *     effort "none".
  *
  *   OPENROUTER_SYNTHESIS_MODEL=openai/gpt-6-luna (default)
  *     The OpenRouter chat model that writes the answer (JSON and streaming).
@@ -37,10 +38,12 @@
  *     78% inline citation precision, same cost, ~2.5× latency.
  *
  *   OPENROUTER_SYNTHESIS_REASONING=minimal|low|medium|high|none|default
- *     Reasoning effort sent with synthesis calls. Default: "minimal" for
- *     openai/* models (as evaluated; OpenRouter maps it to 0 reasoning
- *     tokens on gpt-6-luna), nothing otherwise. "none" sends effort "none";
- *     "default" sends no field (gpt-6-luna then reasons at "medium").
+ *     Reasoning effort sent with synthesis calls. Default: "none" for
+ *     openai/* models, nothing otherwise. The required "checks" field
+ *     already makes the model compare figures before it answers; with
+ *     "minimal" that instruction took about 2 s longer to the first text.
+ *     "none" sends effort "none"; "default" sends no field (gpt-6-luna
+ *     then reasons at "medium").
  *
  *   OPENROUTER_RERANK_LLM_MODEL=openai/gpt-6-luna (default)
  *     The chat model used by the "llm" rerank backend. Reasoning is
@@ -75,7 +78,7 @@ import {
 	callOpenRouter,
 	callOpenRouterStream,
 	DEFAULT_CHAT_MODEL,
-	defaultReasoning,
+	noReasoning,
 } from "../openrouter.ts";
 import type { LLMCandidate, LLMRerankResult } from "./llm-rerank.ts";
 import { llmRerank, qwenLLMRerank } from "./llm-rerank.ts";
@@ -165,9 +168,8 @@ export const EFFECTIVE_SYNTHESIS_MODEL =
 /**
  * Reasoning setting for synthesis calls. Pure (env passed in) for tests.
  * Explicit OPENROUTER_SYNTHESIS_REASONING wins ("default" → omit the field);
- * otherwise `defaultReasoning`: OpenAI reasoning models get
- * { effort: "minimal" } (the setting used in the 2026-09-23 eval) and every
- * other model gets nothing.
+ * otherwise OpenAI reasoning models get { effort: "none" } (the comparison is
+ * written in the required "checks" field) and every other model gets nothing.
  */
 export function resolveSynthesisReasoning(
 	model: string,
@@ -191,7 +193,7 @@ export function resolveSynthesisReasoning(
 			`[backends] Unknown OPENROUTER_SYNTHESIS_REASONING="${raw}" — using model default`,
 		);
 	}
-	return defaultReasoning(model);
+	return noReasoning(model);
 }
 
 /** Effective reasoning setting for synthesis (OpenRouter backend only). */
@@ -211,7 +213,7 @@ export type LlmCaller = <T>(
 
 export type LlmStreamCaller = (
 	apiKey: string,
-	options: Omit<LlmCallerOptions, "jsonResponse" | "jsonSchema">,
+	options: Omit<LlmCallerOptions, "jsonResponse">,
 ) => AsyncGenerator<StreamDelta | StreamDone>;
 
 // ── Rerank caller type ──
@@ -291,7 +293,7 @@ async function openRouterLlmCaller<T>(
 /** OpenRouter streaming caller (same contract as above, SSE-streamed). */
 async function* openRouterStreamCaller(
 	_apiKey: string,
-	options: Omit<LlmCallerOptions, "jsonResponse" | "jsonSchema">,
+	options: Omit<LlmCallerOptions, "jsonResponse">,
 ): AsyncGenerator<StreamDelta | StreamDone> {
 	const orKey = process.env.OPENROUTER_API_KEY ?? _apiKey;
 	yield* callOpenRouterStream(orKey, options);

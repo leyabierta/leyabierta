@@ -6,9 +6,9 @@
 
 import { parseInlineCitations } from "../../../../shared/src/inline-citations.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
-import { OpenRouterError } from "../openrouter.ts";
+import { defaultReasoning, OpenRouterError } from "../openrouter.ts";
 import { CARDINALS, fold } from "./article-number.ts";
-import { getLlmCaller, LLM_BACKEND, SYNTHESIS_REASONING } from "./backends.ts";
+import { getLlmCaller, LLM_BACKEND } from "./backends.ts";
 import { SYNTHESIS_MODEL } from "./synthesis.ts";
 
 export const MAX_ANSWER_CHARS = 12_000;
@@ -172,12 +172,14 @@ export async function simplifyAnswer(
 		"unfaithful",
 		"Simpler answer is not the same",
 	);
+	// Not SYNTHESIS_REASONING: that one is off because of its "checks" field.
+	const reasoning = defaultReasoning(SYNTHESIS_MODEL);
 	for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
 		try {
 			// As a tool call, a text that was cut does not parse and is dropped.
 			const { data } = await getLlmCaller()<{ respuesta?: unknown }>(key, {
 				model: SYNTHESIS_MODEL,
-				...(SYNTHESIS_REASONING ? { reasoning: SYNTHESIS_REASONING } : {}),
+				...(reasoning ? { reasoning } : {}),
 				messages: [
 					{ role: "system", content: PROMPT },
 					{
