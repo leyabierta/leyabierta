@@ -158,8 +158,12 @@ Responde con JSON: {"checks": "...", "answer": "...", "citations": [...], "decli
 
 // In streaming mode, tldr + next_questions are produced by a separate
 // post-synthesis call (`generatePostSynthExtras`). Strip both sections from
-// the streamed prompt and ask for the two-field JSON object instead.
-export const SYSTEM_PROMPT_STREAM = SYSTEM_PROMPT.replace(
+// the streamed prompt and ask for the two-field JSON object instead. It has no
+// `declined` field: told to set it, the model wrote "declined=true" in the text.
+export const SYSTEM_PROMPT_STREAM = SYSTEM_PROMPT.replaceAll(
+	"declined=true",
+	"dilo y explica por qué",
+).replace(
 	/\nRESPUESTA CORTA \(tldr\):[\s\S]*$/,
 	`\nResponde con JSON de dos campos, en este orden:\n- ${CHECKS_FIELD_INSTRUCTION}\n- "answer": el texto para la persona, en texto plano, con citas inline [norm_id, Artículo N] como se indica arriba. Debe concordar con el campo checks y no mencionarlo.`,
 );
