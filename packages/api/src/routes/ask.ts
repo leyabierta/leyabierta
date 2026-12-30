@@ -3,13 +3,18 @@
  */
 
 import { Elysia, t } from "elysia";
-import type { AskQuota, AskQuotaDecision } from "../services/ask-quota.ts";
+import type {
+	AskQuota,
+	AskQuotaDecision,
+	AskQuotaReason,
+} from "../services/ask-quota.ts";
 import { OpenRouterError } from "../services/openrouter.ts";
 import {
 	MAX_PREVIOUS_ANSWER_CHARS,
 	MAX_QUESTION_CHARS,
 } from "../services/rag/follow-up.ts";
 import type { RagPipeline } from "../services/rag/pipeline.ts";
+import { hasCitations, MAX_ANSWER_CHARS } from "../services/rag/simplify.ts";
 import { getQuotaClientIp, hasBypassKey } from "../services/rate-limiter.ts";
 
 const askBody = t.Object({
@@ -28,6 +33,13 @@ const askBody = t.Object({
 		),
 	),
 });
+
+const SIMPLIFY_LIMIT_MESSAGES: Record<AskQuotaReason, string> = {
+	per_minute: "Has pedido muchas explicaciones seguidas. Espera un minuto.",
+	per_day: "Has alcanzado el límite de explicaciones por hoy. Vuelve mañana.",
+	global_day:
+		"Las explicaciones más fáciles han alcanzado su límite diario. Vuelve mañana.",
+};
 
 function validateQuestion(
 	question: string | undefined,
@@ -49,6 +61,8 @@ function validateQuestion(
 export interface AskRoutesOptions {
 	/** Question quota; `null` disables it (tests, or no pipeline). */
 	quota?: AskQuota | null;
+	/** Separate quota of /ask/simplify, which does not spend questions. */
+	simplifyQuota?: AskQuota | null;
 	/** X-API-Key value that skips the quota (operator scripts, evals). */
 	bypassKey?: string;
 }
@@ -62,7 +76,7 @@ export function askRoutes(
 	pipeline: RagPipeline | null,
 	options: AskRoutesOptions = {},
 ) {
-	const { quota = null, bypassKey = "" } = options;
+	const { quota = null, simplifyQuota = null, bypassKey = "" } = options;
 
 	/**
 	 * Count the question against the quota, or reject it with 429.
@@ -342,6 +356,61 @@ export function askRoutes(
 					summary: "Ask a question (streaming)",
 					description:
 						"Streaming variant — returns Server-Sent Events with text chunks followed by a final event with citations.",
+					tags: ["Preguntas"],
+				},
+			},
+		)
+		.post(
+			"/ask/simplify",
+			async ({ body, set, request, server }) => {
+				set.headers["Cache-Control"] = "no-store";
+				if (!pipeline) {
+					set.status = 503;
+					return { error: "El servicio de preguntas no está disponible." };
+				}
+				if (!hasCitations(body.answer)) {
+					set.status = 400;
+					return { error: "Solo se pueden explicar respuestas con citas." };
+				}
+				if (simplifyQuota && !hasBypassKey(request, bypassKey)) {
+					const decision = simplifyQuota.consume(
+						getQuotaClientIp(request, server),
+					);
+					if (!decision.allowed) {
+						set.status = 429;
+						set.headers["Retry-After"] = String(decision.retryAfterSeconds);
+						return {
+							error: SIMPLIFY_LIMIT_MESSAGES[decision.reason],
+							reason: decision.reason,
+							retryAfterSeconds: decision.retryAfterSeconds,
+						};
+					}
+				}
+				try {
+					return {
+						answer: await pipeline.simplify(body.question, body.answer),
+					};
+				} catch (err) {
+					// The code only: the message may quote the question.
+					console.error(
+						"simplify error:",
+						err instanceof OpenRouterError ? err.code : "unknown",
+					);
+					set.status = 502;
+					return {
+						error: "No hemos podido explicarlo más fácil. Inténtalo de nuevo.",
+					};
+				}
+			},
+			{
+				body: t.Object({
+					question: t.String({ minLength: 3, maxLength: MAX_QUESTION_CHARS }),
+					answer: t.String({ minLength: 1, maxLength: MAX_ANSWER_CHARS }),
+				}),
+				detail: {
+					summary: "Explain an answer in simpler words",
+					description:
+						"Rewrites an answer of `/v1/ask` in simpler words, with the same citations and figures. It does not search again and does not count as a question; it has its own daily limit.",
 					tags: ["Preguntas"],
 				},
 			},

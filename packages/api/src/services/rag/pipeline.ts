@@ -39,6 +39,7 @@ import {
 	runRetrievalCore,
 	TOP_K,
 } from "./retrieval.ts";
+import { simplifyAnswer } from "./simplify.ts";
 import { findSupportArticles } from "./support-articles.ts";
 import {
 	buildEvidence,
@@ -895,6 +896,11 @@ export class RagPipeline {
 	/** Expose the low-confidence threshold for diagnostics. */
 	get lowConfidenceThreshold() {
 		return LOW_CONFIDENCE_THRESHOLD;
+	}
+
+	/** An answer already given, in simpler words. Nothing is searched or stored. */
+	simplify(question: string, answer: string): Promise<string> {
+		return simplifyAnswer(this.apiKey, question, answer);
 	}
 
 	/**

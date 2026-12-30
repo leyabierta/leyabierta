@@ -1182,6 +1182,51 @@ import AskChat from "../components/AskChat.tsx";
 		text-wrap: pretty;
 	}
 
+	/* ── Simpler explanation ── */
+	:global(.ask-answer-text:focus) {
+		outline: none;
+	}
+
+	:global(.ask-answer-text) {
+		scroll-margin-top: 5rem;
+	}
+
+	:global(.ask-simpler) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.75rem;
+		margin-top: 1rem;
+	}
+
+	:global(.ask-simpler-btn) {
+		font-family: var(--font-sans);
+		font-size: 0.875rem;
+		font-weight: 500;
+		min-height: 2.75rem;
+		padding: 0.5rem 1rem;
+		border: 1.5px solid var(--border);
+		border-radius: 6px;
+		background: transparent;
+		color: var(--text-secondary);
+		cursor: pointer;
+		transition: color 0.15s var(--ease-out-quart), border-color 0.15s var(--ease-out-quart);
+	}
+
+	:global(.ask-simpler-btn:hover:not(:disabled)) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	:global(.ask-simpler-btn:disabled) {
+		cursor: progress;
+	}
+
+	:global(.ask-simpler-error) {
+		font-size: 0.8125rem;
+		color: var(--text-secondary);
+	}
+
 	/* ── Next questions chips ── */
 	:global(.ask-next) {
 		margin-top: 1.125rem;

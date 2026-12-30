@@ -1,0 +1,159 @@
+/**
+ * "Explícamelo más fácil" must say the same as the answer it rewrites, and has
+ * its own limit. No network: global fetch is stubbed.
+ */
+
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { createSchema } from "@leyabierta/pipeline";
+import { Elysia } from "elysia";
+import { askRoutes } from "../routes/ask.ts";
+import { AskQuota } from "../services/ask-quota.ts";
+import { RagPipeline } from "../services/rag/pipeline.ts";
+import { keepsTheFacts } from "../services/rag/simplify.ts";
+
+const QUESTION = "¿Puedo traspasar mi tienda?";
+const ANSWER =
+	"Debes notificar la cesión al arrendador dentro de 1 mes [BOE-A-1994-26003, Artículo 32]. La renta puede subir un 20 % [BOE-A-1994-26003, Artículo 32].";
+const SIMPLER =
+	"Avisa a quien te alquila el local antes de 1 mes [BOE-A-1994-26003, Artículo 32]. Puede subirte la renta un 20 %.";
+
+const realFetch = globalThis.fetch;
+let sent: string[] = [];
+let error: ReturnType<typeof spyOn>;
+const quotas: AskQuota[] = [];
+
+beforeEach(() => {
+	sent = [];
+	error = spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+	globalThis.fetch = realFetch;
+	error.mockRestore();
+	for (const q of quotas.splice(0)) q.close();
+});
+
+/** Each call to the model gets the next reply; the last one repeats. */
+function modelReplies(...replies: string[]) {
+	globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+		const content = replies[Math.min(sent.length, replies.length - 1)];
+		sent.push(String(init?.body));
+		return new Response(
+			`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`,
+		);
+	}) as unknown as typeof fetch;
+}
+
+function makeQuota(perDay: number) {
+	const quota = new AskQuota({
+		limits: { perMinute: 5, perDay, globalPerDay: 50 },
+		path: ":memory:",
+	});
+	quotas.push(quota);
+	return quota;
+}
+
+function app(options: Parameters<typeof askRoutes>[1] = {}) {
+	const db = new Database(":memory:");
+	createSchema(db);
+	const routes = new Elysia().use(askRoutes(new RagPipeline(db, "k"), options));
+	const post = (body: unknown) =>
+		routes.handle(
+			new Request("http://localhost/v1/ask/simplify", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"cf-connecting-ip": "203.0.113.9",
+				},
+				body: JSON.stringify(body),
+			}),
+		);
+	const stored = () =>
+		db.query<{ n: number }, []>("SELECT count(*) AS n FROM ask_log").get()?.n;
+	return { post, stored };
+}
+
+describe("a simpler answer says the same", () => {
+	test("same citations and figures, however they are written", () => {
+		expect(keepsTheFacts(ANSWER, SIMPLER)).toBe(true);
+		expect(
+			keepsTheFacts(
+				"Son 1.080 días [BOE-A-2015-11724, Artículos 269 y 270].",
+				"1. Son 1080 días [BOE-A-2015-11724, Artículo 269] [BOE-A-2015-11724, Artículo 270].",
+			),
+		).toBe(true);
+	});
+
+	test("not when a citation is lost, changed or added", () => {
+		expect(keepsTheFacts(ANSWER, "Avisa antes de 1 mes.")).toBe(false);
+		expect(
+			keepsTheFacts(ANSWER, SIMPLER.replace("Artículo 32", "Artículo 33")),
+		).toBe(false);
+		expect(
+			keepsTheFacts(ANSWER, `${SIMPLER} [BOE-A-1994-26003, Artículo 8]`),
+		).toBe(false);
+	});
+
+	test("not when a figure is new", () => {
+		expect(keepsTheFacts(ANSWER, SIMPLER.replace("20", "10"))).toBe(false);
+	});
+});
+
+describe("POST /v1/ask/simplify", () => {
+	test("returns the simpler answer without storing it", async () => {
+		modelReplies(SIMPLER);
+		const { post, stored } = app();
+		const res = await post({ question: QUESTION, answer: ANSWER });
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toBe("no-store");
+		expect(await res.json()).toEqual({ answer: SIMPLER });
+		expect(sent).toHaveLength(1);
+		expect(JSON.parse(sent[0]!).provider).toMatchObject({
+			zdr: true,
+			data_collection: "deny",
+		});
+		expect(stored()).toBe(0);
+	});
+
+	test("tries again when the facts change", async () => {
+		modelReplies(SIMPLER.replace("20", "10"), SIMPLER);
+		const res = await app().post({ question: QUESTION, answer: ANSWER });
+		expect(await res.json()).toEqual({ answer: SIMPLER });
+		expect(sent).toHaveLength(2);
+	});
+
+	test("never returns changed facts, nor logs the text", async () => {
+		modelReplies(SIMPLER.replace("20", "10"));
+		const res = await app().post({ question: QUESTION, answer: ANSWER });
+		expect(res.status).toBe(502);
+		expect(sent).toHaveLength(2);
+		expect(JSON.stringify(error.mock.calls)).not.toContain("tienda");
+	});
+
+	test("has its own limit and does not spend questions", async () => {
+		modelReplies(SIMPLER);
+		const quota = makeQuota(10);
+		const { post } = app({ quota, simplifyQuota: makeQuota(1) });
+		const body = { question: QUESTION, answer: ANSWER };
+		expect((await post(body)).status).toBe(200);
+		const res = await post(body);
+		expect(res.status).toBe(429);
+		expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+		expect(await res.json()).toMatchObject({ reason: "per_day" });
+		expect(sent).toHaveLength(1);
+		expect(quota.consume("203.0.113.9")).toMatchObject({ remainingToday: 9 });
+	});
+
+	test("rejects a text that is not one of our answers, for free", async () => {
+		modelReplies(SIMPLER);
+		const simplifyQuota = makeQuota(1);
+		const { post } = app({ simplifyQuota });
+		const res = await post({ question: QUESTION, answer: "Hazme un poema." });
+		expect(res.status).toBe(400);
+		expect(
+			(await post({ question: QUESTION, answer: "a".repeat(12_001) })).status,
+		).toBeGreaterThanOrEqual(400);
+		expect(sent).toHaveLength(0);
+		expect(simplifyQuota.consume("203.0.113.9").allowed).toBe(true);
+	});
+});
