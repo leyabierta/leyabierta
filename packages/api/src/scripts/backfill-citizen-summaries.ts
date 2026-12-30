@@ -1,7 +1,7 @@
 /**
  * Backfill citizen summaries for all articles that don't have one.
  *
- * LLM: OpenRouter, model CONTENT_LLM_MODEL (default google/gemini-2.5-flash-lite).
+ * LLM: OpenRouter, model CONTENT_LLM_MODEL (default openai/gpt-6-luna).
  * The prompt (iteration 7, few-shot) was tuned on Qwen 3.6 via NaN, which was
  * cancelled in 2026-08. Manual script, NOT run by the daily cron; the full
  * scope is ~335K articles, so always start with --limit.
@@ -38,7 +38,11 @@ import {
 	hasForeignScript,
 	normalizeModelId,
 } from "@leyabierta/pipeline";
-import { contentLlmEndpoint, stripThinking } from "../services/openrouter.ts";
+import {
+	contentLlmEndpoint,
+	defaultReasoning,
+	stripThinking,
+} from "../services/openrouter.ts";
 import {
 	BATCH_SCHEMA,
 	type BackfillArticle,
@@ -231,6 +235,7 @@ async function callQwenBatch(
 				// keep the cap as a safety against runaway generation.
 				max_tokens: 2000,
 				response_format: { type: "json_schema", json_schema: BATCH_SCHEMA },
+				...(ENDPOINT.baseUrl ? {} : { reasoning: defaultReasoning(LLM_MODEL) }),
 				...ENDPOINT.extraBody,
 			}),
 		});

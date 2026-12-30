@@ -11,11 +11,16 @@
  *   OPENROUTER_API_KEY=... bun run packages/api/src/scripts/backfill-topic-block-ids.ts --dry-run
  */
 
-import { callOpenRouter, OpenRouterError } from "../services/openrouter.ts";
+import {
+	callOpenRouter,
+	DEFAULT_CHAT_MODEL,
+	defaultReasoning,
+	OpenRouterError,
+} from "../services/openrouter.ts";
 import { getArg, hasFlag, setupDb } from "./shared.ts";
 
 const limitArg = Number(getArg("limit") ?? 100);
-const modelId = getArg("model") ?? "google/gemini-2.5-flash-lite";
+const modelId = getArg("model") ?? DEFAULT_CHAT_MODEL;
 const dryRun = hasFlag("dry-run");
 
 const apiKey = process.env.OPENROUTER_API_KEY;
@@ -193,6 +198,7 @@ Asigna cada block_id a su tema correspondiente. Todos deben quedar asignados.`;
 				],
 				temperature: 0.1,
 				maxTokens,
+				reasoning: defaultReasoning(modelId),
 				jsonSchema: { name: "block_assignments", schema: ASSIGNMENT_SCHEMA },
 			});
 

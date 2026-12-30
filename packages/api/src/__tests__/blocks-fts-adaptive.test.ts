@@ -13,6 +13,9 @@
 
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	bm25ArticleSearch,
 	ensureBlocksFtsVocab,
@@ -167,5 +170,51 @@ describe("bm25ArticleSearch AND adaptive", () => {
 		]);
 		expect(results.length).toBe(10);
 		expect(results.every((r) => r.normId === "TARGET")).toBe(true);
+	});
+
+	test("normFilter keeps ranking order and skips better-ranked excluded norms", () => {
+		// Shorter documents rank higher for the same single match.
+		const blocks = Array.from({ length: 30 }, (_, i) => ({
+			id: `b${i}`,
+			norm: i % 3 === 0 ? "TARGET" : "OTHER",
+			content: `fianza ${"relleno ".repeat(i)}`,
+		}));
+		seed(blocks);
+
+		const results = bm25ArticleSearch(db, "fianza", 4, ["TARGET"]);
+		expect(results).toEqual([
+			{ normId: "TARGET", blockId: "b0", rank: 1 },
+			{ normId: "TARGET", blockId: "b3", rank: 2 },
+			{ normId: "TARGET", blockId: "b6", rank: 3 },
+			{ normId: "TARGET", blockId: "b9", rank: 4 },
+		]);
+	});
+});
+
+describe("bm25ArticleSearch on a shared database", () => {
+	test("stopping at topK does not keep the read open", () => {
+		const dir = mkdtempSync(join(tmpdir(), "bm25-"));
+		const path = join(dir, "t.db");
+		const reader = new Database(path);
+		const writer = new Database(path);
+		try {
+			reader.exec(
+				"PRAGMA journal_mode = WAL; CREATE VIRTUAL TABLE blocks_fts USING fts5(norm_id, block_id, title, norm_title, content)",
+			);
+			const insert =
+				"INSERT INTO blocks_fts VALUES ('N', ?, '', 'alquiler', '')";
+			for (const id of ["a1", "a2", "a3"]) reader.run(insert, [id]);
+			expect(bm25ArticleSearch(reader, "alquiler", 1)).toHaveLength(1);
+
+			writer.run(insert, ["a4"]);
+			expect(bm25ArticleSearch(reader, "alquiler", 9)).toHaveLength(4);
+			expect(
+				writer.query("PRAGMA wal_checkpoint(TRUNCATE)").get(),
+			).toMatchObject({ busy: 0 });
+		} finally {
+			reader.close();
+			writer.close();
+			rmSync(dir, { recursive: true });
+		}
 	});
 });

@@ -210,32 +210,38 @@ export function bm25ArticleSearch(
 
 	if (tokens.length === 0) return [];
 
-	const normPlaceholders = normFilter?.length
-		? `AND norm_id IN (${normFilter.map(() => "?").join(",")})`
-		: "";
+	const allowedNorms = normFilter?.length ? new Set(normFilter) : null;
+	const limit = Math.floor(topK);
 
 	const runMatch = (matchExpr: string): BM25ArticleResult[] => {
 		try {
-			const params: (string | number)[] = [matchExpr];
-			if (normFilter?.length) params.push(...normFilter);
-			params.push(Math.floor(topK));
-
-			const results = db
-				.query<{ norm_id: string; block_id: string }, (string | number)[]>(
-					`SELECT norm_id, block_id
+			// Rank row numbers only, then read norm_id/block_id while walking
+			// down the ranking. Filtering on norm_id inside the query makes
+			// SQLite load the stored row of every match (tens of thousands of
+			// random reads for common words), which took seconds per query.
+			const ranked = db.query<{ id: number }, [string]>(
+				`SELECT rowid AS id, bm25(blocks_fts, 0, 0, 5.0, 8.0, 1.0) AS score
            FROM blocks_fts
            WHERE blocks_fts MATCH ?
-             ${normPlaceholders}
-           ORDER BY bm25(blocks_fts, 0, 0, 5.0, 8.0, 1.0)
-           LIMIT ?`,
-				)
-				.all(...params);
+           ORDER BY score`,
+			);
+			const rowById = db.query<{ norm_id: string; block_id: string }, [number]>(
+				"SELECT norm_id, block_id FROM blocks_fts WHERE rowid = ?",
+			);
 
-			return results.map((r, i) => ({
-				normId: r.norm_id,
-				blockId: r.block_id,
-				rank: i + 1,
-			}));
+			const results: BM25ArticleResult[] = [];
+			if (limit <= 0) return results;
+			for (const { id } of ranked.iterate(matchExpr)) {
+				const row = rowById.get(id);
+				if (!row || (allowedNorms && !allowedNorms.has(row.norm_id))) continue;
+				results.push({
+					normId: row.norm_id,
+					blockId: row.block_id,
+					rank: results.length + 1,
+				});
+				if (results.length >= limit) break;
+			}
+			return results;
 		} catch (err) {
 			// FTS5 parse errors, schema mismatches and lock contention all
 			// surface here. Returning [] is the right behaviour (the AND
@@ -244,9 +250,7 @@ export function bm25ArticleSearch(
 			// carry the load), but a silent swallow makes prod failures
 			// invisible. Log so diagnostics show up in container logs and
 			// Opik traces without breaking retrieval.
-			console.warn(
-				`[bm25] FTS5 query failed for "${matchExpr.slice(0, 80)}": ${(err as Error).message}`,
-			);
+			console.warn(`[bm25] FTS5 query failed: ${(err as Error).message}`);
 			return [];
 		}
 	};

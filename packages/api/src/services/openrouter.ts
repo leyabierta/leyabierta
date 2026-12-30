@@ -6,7 +6,10 @@
  * summaries backfill).
  */
 
-import { openRouterProviderField } from "@leyabierta/pipeline";
+import {
+	DEFAULT_CHAT_MODEL,
+	openRouterProviderField,
+} from "@leyabierta/pipeline";
 
 /**
  * Model used for generated citizen content (omnibus topics, the manual
@@ -17,7 +20,7 @@ import { openRouterProviderField } from "@leyabierta/pipeline";
  * env var with the same default.
  */
 export const CONTENT_LLM_MODEL =
-	process.env.CONTENT_LLM_MODEL || "google/gemini-2.5-flash-lite";
+	process.env.CONTENT_LLM_MODEL || DEFAULT_CHAT_MODEL;
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -64,7 +67,7 @@ export function contentLlmEndpoint(
 	if (!baseUrl) {
 		return {
 			apiKey: env.OPENROUTER_API_KEY,
-			model: env.CONTENT_LLM_MODEL || "google/gemini-2.5-flash-lite",
+			model: env.CONTENT_LLM_MODEL || DEFAULT_CHAT_MODEL,
 			extraBody: {},
 		};
 	}
@@ -100,10 +103,13 @@ export function stripThinking(text: string): string {
 	return text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 
-// Privacy routing (ZDR) preferences: defined in @leyabierta/pipeline
-// (utils/openrouter-privacy.ts) so the daily cron sends the same field, and
-// re-exported here unchanged for every API path.
+// Privacy routing (ZDR) preferences, default chat model and its reasoning rule:
+// defined in @leyabierta/pipeline (utils/openrouter-privacy.ts and
+// openrouter-model.ts) so the daily cron uses the same ones, and re-exported
+// here unchanged for every API path.
 export {
+	DEFAULT_CHAT_MODEL,
+	defaultReasoning,
 	openRouterPrivacyRouting,
 	openRouterProviderField,
 } from "@leyabierta/pipeline";
@@ -167,6 +173,16 @@ export class OpenRouterError extends Error {
 		super(message);
 		this.name = "OpenRouterError";
 	}
+}
+
+/**
+ * What may be logged about a failed call that carried a citizen's question:
+ * the code only. The message can quote the model's reply or the provider's
+ * error, and both can repeat words of the question.
+ */
+export function errorForLog(err: unknown): string {
+	if (err instanceof OpenRouterError) return err.code;
+	return err instanceof Error ? err.message : "unknown";
 }
 
 export interface StreamDelta {

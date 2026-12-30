@@ -120,6 +120,35 @@ describe("llmRerank", () => {
 		);
 	});
 
+	it("defaults to gpt-6-luna with minimal reasoning and ZDR routing", async () => {
+		const calls = { n: 0, bodies: [] as string[] };
+		await llmRerank("k", "q", cands, 1, {
+			fetchFn: fakeFetch([ok('{"ranked":[{"id":2}]}')], calls),
+		});
+		const body = JSON.parse(calls.bodies[0]!);
+		expect(body.model).toBe("openai/gpt-6-luna");
+		expect(body.reasoning).toEqual({ effort: "minimal" });
+		expect(body.provider).toMatchObject({
+			zdr: true,
+			data_collection: "deny",
+		});
+	});
+
+	it("sends no reasoning for other models or non-OpenRouter URLs", async () => {
+		const calls = { n: 0, bodies: [] as string[] };
+		const fetchFn = fakeFetch([ok('{"ranked":[{"id":2}]}')], calls);
+		await llmRerank("k", "q", cands, 1, {
+			model: "google/gemini-2.5-flash-lite",
+			fetchFn,
+		});
+		await llmRerank("k", "q", cands, 1, {
+			url: "https://example.test/v1/chat/completions",
+			fetchFn,
+		});
+		expect("reasoning" in JSON.parse(calls.bodies[0]!)).toBe(false);
+		expect("reasoning" in JSON.parse(calls.bodies[1]!)).toBe(false);
+	});
+
 	it("does not call the API when there are no more candidates than topK", async () => {
 		const calls = { n: 0, bodies: [] as string[] };
 		const out = await llmRerank("k", "q", cands.slice(0, 2), 5, {
@@ -171,7 +200,7 @@ describe("llmRerank", () => {
 		expect(JSON.parse(calls.bodies[0]!).provider).toEqual({
 			zdr: true,
 			data_collection: "deny",
-			ignore: ["siliconflow"],
+			ignore: ["siliconflow", "openai"],
 		});
 		await llmRerank("k", "q", cands, 1, {
 			url: "https://example.test/v1/chat/completions",
@@ -256,7 +285,7 @@ describe("getRerankCaller('llm')", () => {
 		expect(bodies[0]?.provider).toEqual({
 			zdr: true,
 			data_collection: "deny",
-			ignore: ["siliconflow"],
+			ignore: ["siliconflow", "openai"],
 		});
 		expect(res.results[0]?.key).toBe(cands[2]!.key);
 	});

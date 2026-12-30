@@ -118,7 +118,7 @@ describe("openRouterProviderField", () => {
 			provider: {
 				zdr: true,
 				data_collection: "deny",
-				ignore: ["siliconflow"],
+				ignore: ["siliconflow", "openai"],
 			},
 		});
 	});
@@ -175,7 +175,7 @@ describe("cohere-or rerank caller", () => {
 		expect(bodies[0]?.provider).toEqual({
 			zdr: true,
 			data_collection: "deny",
-			ignore: ["siliconflow"],
+			ignore: ["siliconflow", "openai"],
 		});
 		expect(res.results[0]?.key).toBe("N:b");
 	});

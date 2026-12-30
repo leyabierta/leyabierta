@@ -89,7 +89,7 @@ describe("articleSummaryRequestBody", () => {
 		expect(articleSummaryRequestBody(ARTICLE, "m", env).provider).toEqual({
 			zdr: true,
 			data_collection: "deny",
-			ignore: ["siliconflow"],
+			ignore: ["siliconflow", "openai"],
 		});
 		expect(
 			"provider" in

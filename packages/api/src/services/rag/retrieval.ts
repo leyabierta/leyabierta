@@ -21,6 +21,7 @@ import type { AnalyzedQuery } from "./analyzer.ts";
 import {
 	analyzeQuery,
 	describeNormScope,
+	effectiveRank,
 	isFundamentalRank,
 	isModifierNorm,
 	isSectoralNorm,
@@ -206,7 +207,8 @@ export function computeBoosts(
 
 	const normBoostMap = new Map<string, number>();
 	for (const row of normRows) {
-		const rankWeight = RANK_WEIGHTS[row.rank] ?? 0.1;
+		const rank = effectiveRank(row.norm_id, row.rank);
+		const rankWeight = RANK_WEIGHTS[rank] ?? 0.1;
 		const jurisdiction = resolveJurisdiction(row.source_url, row.norm_id);
 
 		let jurisdictionWeight: number;
@@ -238,7 +240,7 @@ export function computeBoosts(
 		}
 
 		let ageDecay = 1.0;
-		if (!isFundamentalRank(row.rank) && !isTemporal) {
+		if (!isFundamentalRank(rank) && !isTemporal) {
 			const pubDate = new Date(row.published_at);
 			const ageMs = Date.now() - pubDate.getTime();
 			const ageYears = ageMs / (365.25 * 24 * 60 * 60 * 1000);
@@ -434,7 +436,9 @@ export function getArticleData(
            AND n.status != 'derogada'`,
 		)
 		.all(...normIds)
-		.filter((a) => blockKeys.has(`${a.norm_id}:${a.block_id}`));
+		.filter((a) => blockKeys.has(`${a.norm_id}:${a.block_id}`))
+		// Reranker, hierarchy boost and evidence tiers all read this rank.
+		.map((a) => ({ ...a, rank: effectiveRank(a.norm_id, a.rank) }));
 
 	const parentLookup = new Map(
 		dbArticles.map((a) => [`${a.norm_id}:${a.block_id}`, a]),
@@ -665,12 +669,6 @@ export async function runRetrievalCore(
 		},
 	);
 
-	if (analyzed.legalSynonyms.length > 0) {
-		console.log(
-			`[rag] keywords=${JSON.stringify(analyzed.keywords)} synonyms=${JSON.stringify(analyzed.legalSynonyms)}`,
-		);
-	}
-
 	const cost: RetrievalCost = {
 		analyze: analysisResult.cost,
 		embedding: queryResult.cost,
@@ -900,7 +898,9 @@ export async function runRetrievalCore(
 			normRanks
 				.filter((n) => {
 					const juris = resolveJurisdiction(n.source_url, n.id);
-					return ANCHOR_RANKS.has(n.rank) && juris === "es";
+					return (
+						ANCHOR_RANKS.has(effectiveRank(n.id, n.rank)) && juris === "es"
+					);
 				})
 				.map((n) => n.id),
 		);

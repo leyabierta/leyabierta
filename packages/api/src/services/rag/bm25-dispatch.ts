@@ -25,7 +25,11 @@ function probe(step: string, t0: number) {
 
 import type { Database } from "bun:sqlite";
 import type { AnalyzedQuery } from "./analyzer.ts";
-import { isFundamentalRank, resolveNormsByName } from "./analyzer.ts";
+import {
+	effectiveRank,
+	isFundamentalRank,
+	resolveNormsByName,
+} from "./analyzer.ts";
 import { bm25HybridSearch } from "./blocks-fts.ts";
 import type { InMemoryVectorIndex } from "./embeddings.ts";
 import { resolveJurisdiction } from "./jurisdiction.ts";
@@ -121,7 +125,9 @@ export async function dispatchBm25Stages(opts: {
 				const norm = normInfoMap.get(id);
 				if (!norm) return false;
 				const juris = resolveJurisdiction(norm.source_url, id);
-				return isFundamentalRank(norm.rank) && juris === "es";
+				return (
+					isFundamentalRank(effectiveRank(id, norm.rank)) && juris === "es"
+				);
 			});
 			if (fundamentalMatches.length > 0 && fundamentalMatches.length <= 5) {
 				matchedNormIds = fundamentalMatches;

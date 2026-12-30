@@ -47,7 +47,7 @@ describe("contentLlmEndpoint", () => {
 		const ep = contentLlmEndpoint({ OPENROUTER_API_KEY: "k" });
 		expect(ep.baseUrl).toBeUndefined();
 		expect(ep.apiKey).toBe("k");
-		expect(ep.model).toBe("google/gemini-2.5-flash-lite");
+		expect(ep.model).toBe("openai/gpt-6-luna");
 		expect(ep.extraBody).toEqual({});
 	});
 

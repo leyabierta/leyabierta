@@ -24,15 +24,15 @@
  *     Eval 2026-09-23 (82 citizen queries, packages/eval/results/
  *     2026-09-23-model-zdr.md): llm vs none = Hit@1 67.1% vs 43.9%.
  *
- *   OPENROUTER_LLM_MODEL=google/gemini-2.5-flash-lite (default)
+ *   OPENROUTER_LLM_MODEL=openai/gpt-6-luna (default)
  *     The OpenRouter chat model for the query analyzer and the auxiliary
  *     calls (post-synthesis tldr/next_questions in streaming mode,
- *     declined-suggestions, lazy per-article citizen summaries).
+ *     declined-suggestions). openai/* models get reasoning effort "minimal".
  *
  *   OPENROUTER_SYNTHESIS_MODEL=openai/gpt-6-luna (default)
  *     The OpenRouter chat model that writes the answer (JSON and streaming).
- *     Eval 2026-09-23: judge 9.23 vs 8.41 for flash-lite, 94% vs 78% inline
- *     citation precision, same cost, ~2.5× latency.
+ *     Eval 2026-09-23: judge 9.23 vs 8.41 for gemini-2.5-flash-lite, 94% vs
+ *     78% inline citation precision, same cost, ~2.5× latency.
  *
  *   OPENROUTER_SYNTHESIS_REASONING=minimal|low|medium|high|none|default
  *     Reasoning effort sent with synthesis calls. Default: "minimal" for
@@ -40,8 +40,9 @@
  *     tokens on gpt-6-luna), nothing otherwise. "none" sends effort "none";
  *     "default" sends no field (gpt-6-luna then reasons at "medium").
  *
- *   OPENROUTER_RERANK_LLM_MODEL=google/gemini-2.5-flash-lite (default)
- *     The chat model used by the "llm" rerank backend.
+ *   OPENROUTER_RERANK_LLM_MODEL=openai/gpt-6-luna (default)
+ *     The chat model used by the "llm" rerank backend. openai/* models get
+ *     reasoning effort "minimal".
  *
  *   OPENROUTER_RERANK_MODEL=cohere/rerank-4-fast (default)
  *     The OpenRouter rerank model used by the cohere-or backend.
@@ -68,7 +69,12 @@ import type {
 	StreamDelta,
 	StreamDone,
 } from "../openrouter.ts";
-import { callOpenRouter, callOpenRouterStream } from "../openrouter.ts";
+import {
+	callOpenRouter,
+	callOpenRouterStream,
+	DEFAULT_CHAT_MODEL,
+	defaultReasoning,
+} from "../openrouter.ts";
 import type { LLMCandidate, LLMRerankResult } from "./llm-rerank.ts";
 import { llmRerank, qwenLLMRerank } from "./llm-rerank.ts";
 import { CohereReranker } from "./rerankers/cohere.ts";
@@ -132,11 +138,11 @@ export const RERANK_BACKEND: RerankBackend = resolveRerankBackend(process.env);
 
 /** OpenRouter chat model used by the openrouter LLM backend. */
 export const OPENROUTER_LLM_MODEL =
-	process.env.OPENROUTER_LLM_MODEL || "google/gemini-2.5-flash-lite";
+	process.env.OPENROUTER_LLM_MODEL || DEFAULT_CHAT_MODEL;
 
 /** OpenRouter chat model used by the "llm" rerank backend. */
 export const OPENROUTER_RERANK_LLM_MODEL =
-	process.env.OPENROUTER_RERANK_LLM_MODEL || "google/gemini-2.5-flash-lite";
+	process.env.OPENROUTER_RERANK_LLM_MODEL || DEFAULT_CHAT_MODEL;
 
 /** OpenRouter rerank model used by the cohere-or backend (opt-in). */
 export const OPENROUTER_RERANK_MODEL =
@@ -144,7 +150,7 @@ export const OPENROUTER_RERANK_MODEL =
 
 /** OpenRouter chat model that writes the answer (distinct from the analyzer). */
 export const OPENROUTER_SYNTHESIS_MODEL =
-	process.env.OPENROUTER_SYNTHESIS_MODEL || "openai/gpt-6-luna";
+	process.env.OPENROUTER_SYNTHESIS_MODEL || DEFAULT_CHAT_MODEL;
 
 /** Model id that serves analyzer + auxiliary calls (for logs/traces). */
 export const EFFECTIVE_LLM_MODEL =
@@ -156,10 +162,10 @@ export const EFFECTIVE_SYNTHESIS_MODEL =
 
 /**
  * Reasoning setting for synthesis calls. Pure (env passed in) for tests.
- * Explicit OPENROUTER_SYNTHESIS_REASONING wins ("none" → omit the field);
- * otherwise OpenAI reasoning models get { effort: "minimal" } — the setting
- * used in the 2026-09-23 eval — and every other model gets nothing, so e.g.
- * Gemini Flash Lite keeps its non-thinking default.
+ * Explicit OPENROUTER_SYNTHESIS_REASONING wins ("default" → omit the field);
+ * otherwise `defaultReasoning`: OpenAI reasoning models get
+ * { effort: "minimal" } (the setting used in the 2026-09-23 eval) and every
+ * other model gets nothing.
  */
 export function resolveSynthesisReasoning(
 	model: string,
@@ -183,7 +189,7 @@ export function resolveSynthesisReasoning(
 			`[backends] Unknown OPENROUTER_SYNTHESIS_REASONING="${raw}" — using model default`,
 		);
 	}
-	return model.startsWith("openai/") ? { effort: "minimal" } : undefined;
+	return defaultReasoning(model);
 }
 
 /** Effective reasoning setting for synthesis (OpenRouter backend only). */
