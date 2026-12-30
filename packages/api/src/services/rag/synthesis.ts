@@ -21,7 +21,6 @@ import {
 	OpenRouterError,
 	type OpenRouterReasoning,
 	type StreamDelta,
-	type StreamDone,
 } from "../openrouter.ts";
 import {
 	describeNormScope,
@@ -30,7 +29,7 @@ import {
 	numbersToDigits,
 } from "./analyzer.ts";
 import { buildArticleAnchor } from "./anchor.ts";
-import { answerStream } from "./answer-stream.ts";
+import { answerStream, type SynthesisStreamEvent } from "./answer-stream.ts";
 import { articleKey, articleLabel, refersTo } from "./article-number.ts";
 import {
 	EFFECTIVE_LLM_MODEL,
@@ -158,14 +157,14 @@ Responde con JSON: {"checks": "...", "answer": "...", "citations": [...], "decli
 
 // In streaming mode, tldr + next_questions are produced by a separate
 // post-synthesis call (`generatePostSynthExtras`). Strip both sections from
-// the streamed prompt and ask for the two-field JSON object instead. It has no
-// `declined` field: told to set it, the model wrote "declined=true" in the text.
+// the streamed prompt and ask for the three-field JSON object instead; when it
+// declines, the model still writes why in the answer.
 export const SYSTEM_PROMPT_STREAM = SYSTEM_PROMPT.replaceAll(
 	"declined=true",
 	"dilo y explica por qué",
 ).replace(
 	/\nRESPUESTA CORTA \(tldr\):[\s\S]*$/,
-	`\nResponde con JSON de dos campos, en este orden:\n- ${CHECKS_FIELD_INSTRUCTION}\n- "answer": el texto para la persona, en texto plano, con citas inline [norm_id, Artículo N] como se indica arriba. Debe concordar con el campo checks y no mencionarlo.`,
+	`\nResponde con JSON de tres campos, en este orden:\n- ${CHECKS_FIELD_INSTRUCTION}\n- "answer": el texto para la persona, en texto plano, con citas inline [norm_id, Artículo N] como se indica arriba. Debe concordar con el campo checks y no mencionarlo; nunca nombres estos campos dentro de answer.\n- "declined": true solo si la respuesta no resuelve nada de lo preguntado (la pregunta no es sobre legislación española, o los artículos no responden a la pregunta de fondo); false en todos los demás casos: si los artículos responden aunque se cite una ley que no existe, si se responde una parte y falta otra, o si la respuesta es "No".`,
 );
 
 export const TEMPORAL_ADDENDUM = `
@@ -429,7 +428,7 @@ export async function* synthesizeStream(opts: {
 	question: string;
 	evidenceText: string;
 	systemPrompt: string;
-}): AsyncGenerator<StreamDelta | StreamDone> {
+}): AsyncGenerator<SynthesisStreamEvent> {
 	const { question, evidenceText, systemPrompt } = opts;
 	// For NaN backend: use getNanApiKey(). For OpenRouter backend: the stream
 	// caller reads OPENROUTER_API_KEY internally.
@@ -458,8 +457,9 @@ export async function* synthesizeStream(opts: {
 				properties: {
 					checks: { type: "string" },
 					answer: { type: "string" },
+					declined: { type: "boolean" },
 				},
-				required: ["checks", "answer"],
+				required: ["checks", "answer", "declined"],
 				additionalProperties: false,
 			},
 		},

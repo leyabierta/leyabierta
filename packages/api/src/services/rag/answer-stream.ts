@@ -1,7 +1,7 @@
 /**
- * Reads only the `answer` out of the synthesis JSON object
- * (`{"checks":"...","answer":"..."}`) while it arrives. `checks` is the
- * model's own comparison of figures and never leaves this file.
+ * Reads only the `answer` and `declined` out of the synthesis JSON object
+ * (`{"checks":"...","answer":"...","declined":false}`) while it arrives.
+ * `checks` is the model's own comparison of figures and never leaves this file.
  */
 
 import {
@@ -10,8 +10,11 @@ import {
 	type StreamDone,
 } from "../openrouter.ts";
 
+export type SynthesisStreamEvent =
+	StreamDelta | (StreamDone & { declined: boolean });
+
 /**
- * Up to the opening quote of `answer`. The schema fixes the two fields; a model
+ * Up to the opening quote of `answer`. The schema fixes the fields; a model
  * that ignores it may still write something before the object ("```json").
  */
 const BEFORE_ANSWER =
@@ -19,14 +22,22 @@ const BEFORE_ANSWER =
 /** Whole characters and whole escapes: half an escape waits for the rest. */
 const COMPLETE = /^(?:[^"\\]|\\u[\da-f]{4}|\\[^u])*/i;
 const ESCAPE = /\\(?:u[\da-f]{4}|[^u])/gi;
+/** Only the field decides; a missing or cut field leaves it false. */
+const DECLINED = /^\s*,\s*"declined"\s*:\s*true\s*\}/;
 
 /** Returns a function that takes each piece and gives the new answer text. */
-export function answerReader(): (piece: string) => string {
+export function answerReader(): ((piece: string) => string) & {
+	declined: () => boolean;
+} {
 	let mode: "before" | "answer" | "closed" = "before";
 	let raw = "";
 	let half = "";
-	return (piece) => {
-		if (mode === "closed") return "";
+	let tail = "";
+	const read = (piece: string) => {
+		if (mode === "closed") {
+			tail += piece;
+			return "";
+		}
 		raw += piece;
 		if (mode === "before") {
 			const start = BEFORE_ANSWER.exec(raw);
@@ -37,18 +48,24 @@ export function answerReader(): (piece: string) => string {
 		}
 		const ready = COMPLETE.exec(raw)?.[0] ?? "";
 		raw = raw.slice(ready.length);
-		if (raw.startsWith('"')) mode = "closed";
+		if (raw.startsWith('"')) {
+			mode = "closed";
+			tail = raw.slice(1);
+			raw = "";
+		}
 		const text = half + ready.replace(ESCAPE, (e) => JSON.parse(`"${e}"`));
 		// Half an emoji waits for its other half.
 		half = /[\uD800-\uDBFF]$/.test(text) ? text.slice(-1) : "";
 		return half ? text.slice(0, -1) : text;
 	};
+	read.declined = () => DECLINED.test(tail);
+	return read;
 }
 
-/** The same events, with the text of `answer` only. */
+/** The same events, with the text of `answer` only and `declined` on done. */
 export async function* answerStream(
 	events: AsyncIterable<StreamDelta | StreamDone>,
-): AsyncGenerator<StreamDelta | StreamDone> {
+): AsyncGenerator<SynthesisStreamEvent> {
 	const read = answerReader();
 	let empty = true;
 	for await (const event of events) {
@@ -60,7 +77,7 @@ export async function* answerStream(
 		} else {
 			// Without this, a reader would get an empty answer as if it were good.
 			if (empty) throw new OpenRouterError("no_answer", "No answer in stream");
-			yield event;
+			yield { ...event, declined: read.declined() };
 		}
 	}
 }

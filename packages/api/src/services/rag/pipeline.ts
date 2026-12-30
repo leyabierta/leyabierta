@@ -622,6 +622,7 @@ export class RagPipeline {
 			let synthesisTokensIn = 0;
 			let synthesisTokensOut = 0;
 			let synthesisCost = 0;
+			let declined = false;
 			for await (const event of synthesizeStream({
 				apiKey: this.apiKey,
 				question: request.question,
@@ -636,6 +637,7 @@ export class RagPipeline {
 					synthesisTokensIn = event.tokensIn;
 					synthesisTokensOut = event.tokensOut;
 					synthesisCost = event.cost;
+					declined = event.declined;
 				}
 			}
 
@@ -653,10 +655,6 @@ export class RagPipeline {
 			});
 
 			const validCitations = verifyCitations(uniqueCitations, articles);
-
-			const declined =
-				fullText.includes("Solo puedo ayudarte con preguntas") ||
-				fullText.includes("No he encontrado legislación");
 
 			synthesisSpan.end(
 				{
@@ -716,11 +714,13 @@ export class RagPipeline {
 				totalTokensOut,
 			});
 
-			const { tldr, nextQuestions } = await generatePostSynthExtras({
-				apiKey: this.apiKey,
-				question: request.question,
-				answer: fullText,
-			});
+			const { tldr, nextQuestions } = declined
+				? { tldr: "", nextQuestions: [] }
+				: await generatePostSynthExtras({
+						apiKey: this.apiKey,
+						question: request.question,
+						answer: fullText,
+					});
 
 			yield {
 				type: "done",
