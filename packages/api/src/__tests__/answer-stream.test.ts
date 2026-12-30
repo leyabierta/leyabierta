@@ -45,8 +45,9 @@ describe("answerReader", () => {
 		expect(read(['{ "checks" : "x" ,\n "answer" : "Hola" }'])).toBe("Hola");
 	});
 
-	it("passes plain text through", () => {
-		expect(read([" ", "Sí.", " Esto"])).toBe(" Sí. Esto");
+	it("skips what a model writes around the object", () => {
+		const wrapped = '```json\n{"checks":"secreto","answer":"Hola"}\n```';
+		expect(read(wrapped.split(""))).toBe("Hola");
 	});
 });
 
@@ -59,9 +60,11 @@ describe("answerStream", () => {
 		]);
 	});
 
-	it("fails without an answer, and does not say what checks had", async () => {
-		const error = await events(['{"checks":"secreto"}']).catch((e) => e);
-		expect(error).toBeInstanceOf(Error);
-		expect(String(error)).not.toContain("secreto");
+	it("fails without an answer, and does not say what there was", async () => {
+		for (const text of ['{"checks":"secreto"}', '{"checks":"secr', "secreto"]) {
+			const error = await events([text]).catch((e) => e);
+			expect(error).toBeInstanceOf(Error);
+			expect(String(error)).not.toContain("secr");
+		}
 	});
 });

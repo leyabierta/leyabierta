@@ -56,7 +56,7 @@ function stub(): Array<Record<string, unknown>> {
 		bodies.push(body);
 		if (body.stream) {
 			return new Response(
-				'data: {"choices":[{"delta":{"content":"Sí."}}]}\n\ndata: [DONE]\n\n',
+				`data: ${JSON.stringify({ choices: [{ delta: { content: '{"checks":"ninguna","answer":"Sí."}' } }] })}\n\ndata: [DONE]\n\n`,
 				{ status: 200 },
 			);
 		}
@@ -112,6 +112,23 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 		expect(Object.keys(format.json_schema.schema.properties)[0]).toBe("checks");
 		expect(Object.keys(format.json_schema.schema.properties)[1]).toBe("answer");
 		expect(format.json_schema.schema.required[0]).toBe("checks");
+	});
+
+	it("JSON synthesis fails when the output has checks but no answer", async () => {
+		globalThis.fetch = (async () =>
+			new Response(
+				JSON.stringify({
+					choices: [{ message: { content: '{"checks":"14 < 24"}' } }],
+				}),
+				{ status: 200 },
+			)) as unknown as typeof fetch;
+		const error = await synthesizeAnswer({
+			apiKey: "k",
+			question: "¿vacaciones?",
+			evidenceText: "…",
+			systemPrompt: "sys",
+		}).catch((e) => e);
+		expect(error).toMatchObject({ code: "no_answer" });
 	});
 
 	it("streaming synthesis sends the synthesis model + reasoning", async () => {

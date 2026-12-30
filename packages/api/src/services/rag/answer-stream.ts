@@ -10,16 +10,19 @@ import {
 	type StreamDone,
 } from "../openrouter.ts";
 
-/** Up to the opening quote of `answer`. The schema fixes the two fields. */
+/**
+ * Up to the opening quote of `answer`. The schema fixes the two fields; a model
+ * that ignores it may still write something before the object ("```json").
+ */
 const BEFORE_ANSWER =
-	/^\s*\{\s*(?:"checks"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)?"answer"\s*:\s*"/s;
+	/^[^{]*\{\s*(?:"checks"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)?"answer"\s*:\s*"/s;
 /** Whole characters and whole escapes: half an escape waits for the rest. */
 const COMPLETE = /^(?:[^"\\]|\\u[\da-f]{4}|\\[^u])*/i;
 const ESCAPE = /\\(?:u[\da-f]{4}|[^u])/gi;
 
 /** Returns a function that takes each piece and gives the new answer text. */
 export function answerReader(): (piece: string) => string {
-	let mode: "before" | "answer" | "plain" | "closed" = "before";
+	let mode: "before" | "answer" | "closed" = "before";
 	let raw = "";
 	let half = "";
 	return (piece) => {
@@ -27,18 +30,10 @@ export function answerReader(): (piece: string) => string {
 		raw += piece;
 		if (mode === "before") {
 			const start = BEFORE_ANSWER.exec(raw);
-			if (start) {
-				raw = raw.slice(start[0].length);
-				mode = "answer";
-			} else if (/^\s*[^\s{]/.test(raw)) {
-				// The legacy NaN stream ignores the schema and may write plain text.
-				mode = "plain";
-			} else return "";
-		}
-		if (mode === "plain") {
-			const text = raw;
-			raw = "";
-			return text;
+			// Never shown as it is: it may be the checks.
+			if (!start) return "";
+			raw = raw.slice(start[0].length);
+			mode = "answer";
 		}
 		const ready = COMPLETE.exec(raw)?.[0] ?? "";
 		raw = raw.slice(ready.length);

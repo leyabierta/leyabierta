@@ -18,6 +18,7 @@ import { getNanApiKey } from "../nan-api-key.ts";
 import {
 	defaultReasoning,
 	errorForLog,
+	OpenRouterError,
 	type OpenRouterReasoning,
 	type StreamDelta,
 	type StreamDone,
@@ -398,6 +399,11 @@ export async function synthesizeAnswer(opts: {
 			},
 		},
 	});
+
+	// Cut while it wrote "checks": the healed JSON has no answer.
+	if (!result.data.answer?.trim() && !result.data.declined) {
+		throw new OpenRouterError("no_answer", "No answer in response");
+	}
 
 	return {
 		answer: result.data.answer ?? "",
