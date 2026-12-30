@@ -170,6 +170,20 @@ describe("llmRerank", () => {
 		);
 	});
 
+	it("does not retry a request the provider filters", async () => {
+		const calls = { n: 0, bodies: [] as string[] };
+		const filtered = {
+			choices: [
+				{ finish_reason: "content_filter", message: { content: null } },
+			],
+		};
+		const out = await llmRerank("k", "q", cands, 3, {
+			fetchFn: fakeFetch([{ status: 200, body: filtered }], calls),
+		});
+		expect(calls.n).toBe(1);
+		expect(out.backend).toBe("llm-rerank-failed");
+	});
+
 	it("retries a 5xx once and then succeeds", async () => {
 		const calls = { n: 0, bodies: [] as string[] };
 		const out = await llmRerank("k", "q", cands, 1, {
