@@ -1,18 +1,25 @@
 /**
- * The reader of the streamed `{"checks","answer"}` object: checks must never
- * leak, and a piece may end anywhere.
+ * The reader of the streamed `{"checks","answer","declined"}` object: checks
+ * must never leak, declined comes only from its field, and a piece may end
+ * anywhere.
  */
 
 import { describe, expect, it } from "bun:test";
 import type { StreamDelta, StreamDone } from "../services/openrouter.ts";
-import { answerReader, answerStream } from "../services/rag/answer-stream.ts";
+import {
+	answerReader,
+	answerStream,
+	type DeclineReason,
+} from "../services/rag/answer-stream.ts";
 
 const read = (pieces: string[]) => pieces.map(answerReader()).join("");
 
 const DONE: StreamDone = { type: "done", tokensIn: 1, tokensOut: 2, cost: 0 };
 
 async function events(texts: string[]) {
-	const out: Array<StreamDelta | StreamDone> = [];
+	const out: Array<
+		StreamDelta | (StreamDone & { declineReason?: DeclineReason })
+	> = [];
 	const input = (async function* () {
 		for (const text of texts) yield { type: "delta" as const, text };
 		yield DONE;
@@ -21,8 +28,15 @@ async function events(texts: string[]) {
 	return out;
 }
 
+function declinedOf(raw: string, cut: number) {
+	const next = answerReader();
+	next(raw.slice(0, cut));
+	next(raw.slice(cut));
+	return next.declineReason();
+}
+
 describe("answerReader", () => {
-	const raw = String.raw`{"checks":"no \"answer\":\"no\" 14 < 24 \\","answer":"S\u00ed.\n\nTienes\u2026 \"answer\":\"no\" \uD83D\uDE00 😀 \\"}`;
+	const raw = String.raw`{"checks":"no \"answer\":\"no\" 14 < 24 \\","answer":"S\u00ed.\n\nTienes\u2026 \"answer\":\"no\" \uD83D\uDE00 😀 \\","declined":"no"}`;
 	const expected = 'Sí.\n\nTienes… "answer":"no" 😀 😀 \\';
 
 	it("gives the answer and never the checks, cut at any position", () => {
@@ -49,6 +63,35 @@ describe("answerReader", () => {
 		const wrapped = '```json\n{"checks":"secreto","answer":"Hola"}\n```';
 		expect(read(wrapped.split(""))).toBe("Hola");
 	});
+
+	it("reads declined from its field only, cut at any position", () => {
+		const cases: Array<[string, DeclineReason | undefined]> = [
+			['{"checks":"x","answer":"No.","declined":"not_legal"}', "not_legal"],
+			['{"checks":"x","answer":"No.","declined":"not_found"}', "not_found"],
+			['{"checks":"x","answer":"No.","declined":"no"}', undefined],
+			['{"checks":"x","answer":"No."}', undefined],
+			['{"checks":"x","answer":"No.","declined":"not_leg', undefined],
+			['{"checks":"x","answer":"No.","declined":"not_legal"', undefined],
+			[
+				'```json\n{\n  "checks": "x",\n  "answer": "No.",\n  "declined": "not_legal"\n}\n```',
+				"not_legal",
+			],
+			[
+				'{"checks":"\\"declined\\":\\"not_legal\\"}","answer":"No."}',
+				undefined,
+			],
+			[
+				'{"checks":"x","answer":"Dice \\"declined\\":\\"not_legal\\"}","declined":"no"}',
+				undefined,
+			],
+		];
+		for (const [raw, expected] of cases) {
+			expect(declinedOf(raw, raw.length)).toBe(expected);
+			for (let i = 0; i <= raw.length; i++) {
+				expect(declinedOf(raw, i)).toBe(expected);
+			}
+		}
+	});
 });
 
 describe("answerStream", () => {
@@ -56,7 +99,19 @@ describe("answerStream", () => {
 		expect(await events(['{"checks":"x","answer":"Ho', 'la"}'])).toEqual([
 			{ type: "delta", text: "Ho" },
 			{ type: "delta", text: "la" },
-			DONE,
+			{ ...DONE, declineReason: undefined },
+		]);
+	});
+
+	it("passes the reason on the final event", async () => {
+		expect(
+			await events([
+				'{"checks":"ninguna","answer":"No puedo ayudarte.',
+				'","declined":"not_legal"}',
+			]),
+		).toEqual([
+			{ type: "delta", text: "No puedo ayudarte." },
+			{ ...DONE, declineReason: "not_legal" },
 		]);
 	});
 

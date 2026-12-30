@@ -149,7 +149,7 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 		expect(bodies[0]?.reasoning).toEqual(SYNTHESIS_REASONING);
 	});
 
-	it("streaming synthesis sends the closed checks/answer schema and hides checks", async () => {
+	it("streaming synthesis sends the closed checks/answer/declined schema and hides checks", async () => {
 		const bodies: Array<Record<string, unknown>> = [];
 		globalThis.fetch = (async (_url: string, init?: RequestInit) => {
 			const body = JSON.parse(String(init?.body));
@@ -196,8 +196,13 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 		expect(Object.keys(format.json_schema.schema.properties)).toEqual([
 			"checks",
 			"answer",
+			"declined",
 		]);
-		expect(format.json_schema.schema.required).toEqual(["checks", "answer"]);
+		expect(format.json_schema.schema.required).toEqual([
+			"checks",
+			"answer",
+			"declined",
+		]);
 		expect(format.json_schema.schema.additionalProperties).toBe(false);
 	});
 
@@ -236,9 +241,8 @@ describe.if(LLM_BACKEND === "openrouter")("RAG model routing", () => {
 describe("streaming prompt", () => {
 	it("names no field that the streamed object does not have", () => {
 		expect(SYSTEM_PROMPT_STREAM).toContain('"checks"');
-		expect(SYSTEM_PROMPT_STREAM).not.toMatch(
-			/declined|tldr|next_questions|"citations"/,
-		);
+		expect(SYSTEM_PROMPT_STREAM).toContain('"declined"');
+		expect(SYSTEM_PROMPT_STREAM).not.toMatch(/tldr|next_questions|"citations"/);
 		expect(SYSTEM_PROMPT_STREAM).toContain("Esto NO es motivo para declinar.");
 	});
 });
