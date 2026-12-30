@@ -86,6 +86,13 @@ describe("understandFollowUp", () => {
 		}
 	});
 
+	test("a rewrite that only fixes the spelling is not another question", async () => {
+		modelReplies("¿Cuántos días de vacaciones tengo?");
+		const typed = "cuantos dias de vacaciones tengo";
+		const { question } = await understandFollowUp("k", typed, PREVIOUS);
+		expect(question).toBe(typed);
+	});
+
 	test("a refused call leaves the question as typed, visible and unlogged", async () => {
 		modelReplies("", 404);
 		const { question } = await understandFollowUp("k", TYPED, PREVIOUS);

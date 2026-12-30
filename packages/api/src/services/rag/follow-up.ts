@@ -10,6 +10,7 @@
 
 import { recordAiError, recordAiSuccess } from "../ai-health.ts";
 import { callOpenRouter, noReasoning, OpenRouterError } from "../openrouter.ts";
+import { fold } from "./article-number.ts";
 import { OPENROUTER_LLM_MODEL } from "./backends.ts";
 
 const TIMEOUT_MS = 6_000;
@@ -35,6 +36,9 @@ const PROMPT = `Una persona pregunta sobre legislación española y ahora escrib
 - Si ya se entiende sola o cambia de tema, devuélvela tal cual, sin añadir nada.
 - No la respondas, no añadas datos que la persona no haya dado y no cites leyes que no haya nombrado.
 - Consérvala en primera persona y con sus palabras.`;
+
+const words = (text: string) =>
+	(fold(text).match(/[\p{Letter}\p{Number}]+/gu) ?? []).join(" ");
 
 /** Never throws: if the call fails, the question is used as it was typed. */
 export async function understandFollowUp(
@@ -81,7 +85,11 @@ export async function understandFollowUp(
 		});
 		recordAiSuccess("follow_up");
 		const full = typeof data.pregunta === "string" ? data.pregunta.trim() : "";
-		const usable = full.length >= 3 && full.length <= MAX_QUESTION_CHARS;
+		// Added accents or question marks are not a different question.
+		const usable =
+			full.length >= 3 &&
+			full.length <= MAX_QUESTION_CHARS &&
+			words(full) !== words(question);
 		return { question: usable ? full : question, cost, tokensIn, tokensOut };
 	} catch (err) {
 		// The code only: the message may quote the question.
