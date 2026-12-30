@@ -24,6 +24,7 @@ import {
 	ensureBlocksFtsVocab,
 } from "./blocks-fts.ts";
 import { getEmbeddedNormIds, getEmbeddingCount } from "./embeddings.ts";
+import { type PreviousTurn, understandFollowUp } from "./follow-up.ts";
 import { JURISDICTION_NAMES } from "./jurisdiction.ts";
 import {
 	NO_PROPOSALS,
@@ -71,6 +72,8 @@ void bm25HybridSearch;
 export interface AskRequest {
 	question: string;
 	jurisdiction?: string;
+	/** The turn before, when the question continues a conversation. */
+	previous?: PreviousTurn;
 }
 
 export interface AskResponse {
@@ -80,6 +83,8 @@ export interface AskResponse {
 	tldr?: string;
 	nextQuestions?: string[];
 	suggestedQuestions?: string[];
+	/** The complete question that was answered, if the typed one relied on `previous`. */
+	interpretedQuestion?: string;
 	meta: {
 		articlesRetrieved: number;
 		temporalEnriched: boolean;
@@ -175,7 +180,8 @@ export class RagPipeline {
 		});
 
 		try {
-			const result = await this.runAsk(request, start, trace);
+			const understood = await this.understand(request);
+			const result = await this.runAsk(understood.request, start, trace);
 			try {
 				this.insertAskLogStmt.run(
 					request.question,
@@ -187,9 +193,9 @@ export class RagPipeline {
 					result.meta.latencyMs,
 					result.meta.model,
 					result._bestScore ?? null,
-					result._tokensIn ?? null,
-					result._tokensOut ?? null,
-					result._cost ?? null,
+					(result._tokensIn ?? 0) + understood.tokensIn,
+					(result._tokensOut ?? 0) + understood.tokensOut,
+					(result._cost ?? 0) + understood.cost,
 				);
 			} catch (logErr) {
 				console.warn(
@@ -204,7 +210,10 @@ export class RagPipeline {
 				_tokensOut: _to,
 				...response
 			} = result;
-			return response;
+			return {
+				...response,
+				interpretedQuestion: understood.interpretedQuestion,
+			};
 		} catch (err) {
 			trace.end({
 				error: err instanceof Error ? err.message : String(err),
@@ -414,9 +423,10 @@ export class RagPipeline {
 	 * Streaming variant of ask(). Yields text chunks as they arrive from the
 	 * LLM, then a final event with citations and metadata.
 	 */
-	async *askStream(request: AskRequest): AsyncGenerator<
+	async *askStream(asked: AskRequest): AsyncGenerator<
 		| { type: "chunk"; text: string }
 		| { type: "keepalive" }
+		| { type: "interpreted"; interpretedQuestion: string }
 		| ({ type: "progress" } & ProgressEventPayload)
 		| {
 				type: "done";
@@ -429,8 +439,8 @@ export class RagPipeline {
 		  }
 	> {
 		const start = Date.now();
-		const trace = startTrace(request.question, {
-			jurisdiction: request.jurisdiction,
+		const trace = startTrace(asked.question, {
+			jurisdiction: asked.jurisdiction,
 			model: SYNTHESIS_MODEL,
 			stream: true,
 		});
@@ -440,6 +450,12 @@ export class RagPipeline {
 			// gets a label as soon as the SSE stream opens, killing the
 			// "30s of mute spinner" perception.
 			yield { type: "progress", step: "analyzing" };
+
+			const understood = await this.understand(asked);
+			const { request, interpretedQuestion } = understood;
+			// Sent before the search, so that a wrong reading shows at once.
+			if (interpretedQuestion)
+				yield { type: "interpreted", interpretedQuestion };
 
 			// Buffer for `progress` events emitted from inside runRetrievalCore.
 			// Each one wakes the loop below so the client sees it at once.
@@ -478,10 +494,13 @@ export class RagPipeline {
 			const retrievedMs = Date.now() - start;
 
 			const totalRetrieveCost =
-				retrieval.cost.analyze + retrieval.cost.embedding;
+				understood.cost + retrieval.cost.analyze + retrieval.cost.embedding;
 			const totalRetrieveIn =
-				retrieval.tokens.analyzeIn + retrieval.tokens.embedding;
-			const totalRetrieveOut = retrieval.tokens.analyzeOut;
+				understood.tokensIn +
+				retrieval.tokens.analyzeIn +
+				retrieval.tokens.embedding;
+			const totalRetrieveOut =
+				understood.tokensOut + retrieval.tokens.analyzeOut;
 
 			if (retrieval.type === "early") {
 				const answer =
@@ -515,8 +534,8 @@ export class RagPipeline {
 				};
 				try {
 					this.insertAskLogStmt.run(
-						request.question,
-						request.jurisdiction ?? null,
+						asked.question,
+						asked.jurisdiction ?? null,
 						answer,
 						1,
 						0,
@@ -666,8 +685,8 @@ export class RagPipeline {
 
 			try {
 				this.insertAskLogStmt.run(
-					request.question,
-					request.jurisdiction ?? null,
+					asked.question,
+					asked.jurisdiction ?? null,
 					fullText,
 					declined ? 1 : 0,
 					validCitations.length,
@@ -762,6 +781,24 @@ export class RagPipeline {
 	}
 
 	// ── Internals ──
+
+	/**
+	 * The question to search and answer. Without a previous turn it is the typed
+	 * one. `ask_log` keeps the typed one: what it needed from the turn before is
+	 * already in that turn's own row.
+	 */
+	private async understand(asked: AskRequest) {
+		const { question, ...spent } = await understandFollowUp(
+			this.apiKey,
+			asked.question,
+			asked.previous,
+		);
+		return {
+			...spent,
+			request: { ...asked, question },
+			interpretedQuestion: question === asked.question ? undefined : question,
+		};
+	}
 
 	/**
 	 * Search plus the supporting articles: the ones the model proposes by name

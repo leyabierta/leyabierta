@@ -152,7 +152,7 @@ Endpoints:
 - `GET /health` — status + law count
 - `GET /openapi.json` — OpenAPI 3.0 spec (alias of the swagger plugin's `/swagger/json`, `servers` pointing at `https://api.leyabierta.es`); also served same-origin at `https://leyabierta.es/openapi.json` (proxied by the web Worker, `packages/web/src/worker/index.ts`)
 - `POST /v1/ask` — RAG Q&A: ask a legal question, get a cited answer
-- `POST /v1/ask/stream` — same, as Server-Sent Events (`stage`, `quota`, `progress`, `chunk`, `done`, `error`)
+- `POST /v1/ask/stream` — same, as Server-Sent Events (`stage`, `quota`, `interpreted`, `progress`, `chunk`, `done`, `error`)
 
 **Rate limiting.** Every endpoint goes through the in-memory per-IP limiter in
 `services/rate-limiter.ts` (search 30/min, ask 20/min, rest 60/min). Clients are
@@ -197,6 +197,8 @@ everyone together. "Day" = Europe/Madrid calendar day.
 
 Citation-grounded legal Q&A. Citizens ask plain-language questions, the system retrieves relevant articles and synthesizes an answer with verifiable citations.
 
+**Follow-ups.** The web sends the previous turn (question and short answer, `previous` in the body) with every question after the first. `follow-up.ts` has the model rewrite the new one as a complete question, and everything below works with that one; it comes back as `interpretedQuestion` (on the stream, in its own `interpreted` event before the search), is shown under the question («Hemos entendido: …») and is the `previous.question` of the next turn. If the call fails, the question is used as typed (stage `follow_up` in `ai_stages`). `ask_log` keeps the typed question. A change in what is sent goes with a change in `/privacidad/`.
+
 **Architecture:**
 1. **Query analysis** — LLM extracts keywords, materias, jurisdiction, temporal intent, named-law hints
 2. **Hybrid retrieval** — Vector search (cosine similarity) + BM25 (article-level FTS), fused with Reciprocal Rank Fusion (RRF), plus collection density and recency signals
@@ -218,6 +220,7 @@ The NaN provider (`api.nan.builders`, `NAN_API_KEY`) that served the stack until
 |---|---|---|
 | Embeddings | `qwen/qwen3-embedding-8b` (4096 dims) | — (fixed: must match the stored vectors) |
 | Query analyzer (+ auxiliary calls: streaming tldr/next questions, declined suggestions) | `openai/gpt-6-luna`, reasoning off (`{effort: "none"}`; auxiliary calls `"minimal"`) | `OPENROUTER_LLM_MODEL` |
+| Follow-up rewrite | same model, reasoning off, required tool call | `OPENROUTER_LLM_MODEL` |
 | Proposed articles | same model, reasoning `{effort: "low"}`, required tool call | `OPENROUTER_LLM_MODEL` |
 | Per-article citizen summaries (lazy route + RAG background fill; also the daily cron) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `ARTICLE_SUMMARIES_MODEL` |
 | Reranker | `openai/gpt-6-luna`, reasoning off (LLM listwise rerank) | `RERANK_BACKEND` (`llm`/`none`/`cohere-or`), `OPENROUTER_RERANK_LLM_MODEL` |

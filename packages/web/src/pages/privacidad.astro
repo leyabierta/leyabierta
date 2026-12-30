@@ -112,6 +112,9 @@ import Legal from "../layouts/Legal.astro";
 				Para encontrar los artículos relevantes y redactar la respuesta, enviamos el
 				texto de la pregunta (y los artículos de ley encontrados) a
 				<strong>OpenRouter</strong>, un servicio que nos da acceso a varios modelos de IA.
+				Si sigues preguntando en la misma conversación, enviamos también tu pregunta
+				anterior y su respuesta corta, para entender a qué te refieres. Con «Nueva
+				conversación» empiezas de cero.
 				No enviamos tu dirección IP ni ningún otro dato que te identifique.
 			</li>
 			<li>
@@ -226,13 +229,13 @@ import Legal from "../layouts/Legal.astro";
 				<tr>
 					<td>OpenRouter, Inc.</td>
 					<td>Acceso a los modelos de IA que responden a las preguntas</td>
-					<td>Texto de la pregunta o de la búsqueda de leyes, y artículos de ley; no guarda su contenido</td>
+					<td>Texto de la pregunta (y de la anterior, con su respuesta corta, si sigues una conversación) o de la búsqueda de leyes, y artículos de ley; no guarda su contenido</td>
 					<td>EE. UU.</td>
 				</tr>
 				<tr>
 					<td>Proveedores de modelos a los que enruta OpenRouter</td>
 					<td>Generar la respuesta y convertir la pregunta o la búsqueda de leyes en un vector de búsqueda</td>
-					<td>Texto de la pregunta o de la búsqueda, y artículos de ley; con retención cero</td>
+					<td>Texto de la pregunta (y de la anterior, con su respuesta corta, si sigues una conversación) o de la búsqueda, y artículos de ley; con retención cero</td>
 					<td>Actualmente: Microsoft (servicio Azure, modelo GPT de OpenAI, EE. UU. / UE), DeepInfra (EE. UU.) y Nebius (Países Bajos)</td>
 				</tr>
 			</tbody>

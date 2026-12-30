@@ -5,12 +5,28 @@
 import { Elysia, t } from "elysia";
 import type { AskQuota, AskQuotaDecision } from "../services/ask-quota.ts";
 import { OpenRouterError } from "../services/openrouter.ts";
+import {
+	MAX_PREVIOUS_ANSWER_CHARS,
+	MAX_QUESTION_CHARS,
+} from "../services/rag/follow-up.ts";
 import type { RagPipeline } from "../services/rag/pipeline.ts";
 import { getQuotaClientIp, hasBypassKey } from "../services/rate-limiter.ts";
 
 const askBody = t.Object({
 	question: t.String(),
 	jurisdiction: t.Optional(t.String()),
+	previous: t.Optional(
+		t.Object(
+			{
+				question: t.String({ minLength: 1, maxLength: MAX_QUESTION_CHARS }),
+				answer: t.Optional(t.String({ maxLength: MAX_PREVIOUS_ANSWER_CHARS })),
+			},
+			{
+				description:
+					'Previous turn of the conversation: its question (its `interpretedQuestion` if there was one) and its short answer (`tldr`). Lets a follow-up such as "¿Y si es temporal?" be understood.',
+			},
+		),
+	),
 });
 
 function validateQuestion(
@@ -22,7 +38,7 @@ function validateQuestion(
 			error: "La pregunta debe tener al menos 3 caracteres.",
 			status: 400,
 		};
-	if (q.length > 1000)
+	if (q.length > MAX_QUESTION_CHARS)
 		return {
 			error: "La pregunta es demasiado larga (máximo 1000 caracteres).",
 			status: 400,
@@ -118,6 +134,7 @@ export function askRoutes(
 					const result = await pipeline.ask({
 						question: validated,
 						jurisdiction: body.jurisdiction,
+						previous: body.previous,
 					});
 					set.headers["Cache-Control"] = "no-store";
 					return result;
@@ -239,6 +256,7 @@ export function askRoutes(
 							iterator = pipeline.askStream({
 								question: validated,
 								jurisdiction: body.jurisdiction,
+								previous: body.previous,
 							});
 							for await (const event of iterator) {
 								if (cancelled) break;
@@ -249,6 +267,10 @@ export function askRoutes(
 									// comments still see byte traffic. Clients ignore unknown
 									// event types per the SSE spec.
 									send(`event: keepalive\ndata: ${JSON.stringify({})}\n\n`);
+								} else if (event.type === "interpreted") {
+									send(
+										`event: interpreted\ndata: ${JSON.stringify({ interpretedQuestion: event.interpretedQuestion })}\n\n`,
+									);
 								} else if (event.type === "progress") {
 									const progressPayload: Record<string, unknown> = {
 										step: event.step,

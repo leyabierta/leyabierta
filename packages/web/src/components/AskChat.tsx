@@ -20,6 +20,7 @@ import {
 	type Citation,
 	citationHref,
 	renderMarkdownWithCitations,
+	streamingText,
 	TextWithCitations,
 } from "../lib/citations";
 
@@ -148,15 +149,40 @@ export function getProgressLabel(
 	return "Redactando la respuesta";
 }
 
-interface Turn {
+export interface Turn {
 	id: string;
 	question: string;
+	/** Complete question the API answers, when the typed one was a follow-up. */
+	interpretedQuestion?: string;
 	response: AskResponse | null;
 	error: string | null;
 	/** "limit" = the question quota was reached (429), shown as a notice. */
 	errorKind?: "limit";
 	currentStep?: ProgressStep;
 	progressMeta?: Partial<Record<ProgressStep, ProgressMeta>>;
+}
+
+/** Limits of `previous` in POST /v1/ask/stream. */
+const MAX_PREVIOUS_QUESTION = 1000;
+const MAX_PREVIOUS_ANSWER = 500;
+
+/**
+ * What the API needs to understand a follow-up: the last answered question and
+ * its short answer, never the whole conversation. `meta.model` is empty until
+ * an answer is complete.
+ */
+export function previousTurn(
+	turns: Turn[],
+): { question: string; answer?: string } | undefined {
+	const last = turns.findLast((t) => !t.error && t.response?.meta.model);
+	if (!last?.response) return undefined;
+	return {
+		question: (last.interpretedQuestion ?? last.question).slice(
+			0,
+			MAX_PREVIOUS_QUESTION,
+		),
+		answer: last.response.tldr?.slice(0, MAX_PREVIOUS_ANSWER) || undefined,
+	};
 }
 
 const API_BASE =
@@ -304,22 +330,10 @@ function AnswerWithCitations({
 	citations: Citation[];
 	streaming?: boolean;
 }) {
-	// During streaming, skip the expensive markdown parse + DOMParser round-trip.
-	// Citations aren't available yet (they arrive with the `done` event), so we
-	// just render plain paragraphs split by newline.
-	if (streaming) {
-		return (
-			<>
-				{text.split("\n").map((line) => (
-					<p key={line || "empty"} className="ask-answer-paragraph">
-						{line}
-					</p>
-				))}
-			</>
-		);
-	}
-
-	return renderMarkdownWithCitations(text, citations);
+	return renderMarkdownWithCitations(
+		streaming ? streamingText(text) : text,
+		citations,
+	);
 }
 
 // ── SSE parsing ──
@@ -936,7 +950,8 @@ export default function AskChat() {
 		};
 	}, []);
 
-	async function handleSubmit(q?: string) {
+	/** `context`: the turns the question continues, for a button of an older one. */
+	async function handleSubmit(q?: string, context: Turn[] = turns) {
 		const text = (q ?? question).trim();
 		if (!text || text.length < 3 || loading) return;
 
@@ -960,7 +975,10 @@ export default function AskChat() {
 			const res = await fetch(`${API_BASE}/v1/ask/stream`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ question: text }),
+				body: JSON.stringify({
+					question: text,
+					previous: previousTurn(context),
+				}),
 				signal: controller.signal,
 			});
 
@@ -1047,6 +1065,15 @@ export default function AskChat() {
 					} catch {
 						/* ignore malformed quota events */
 					}
+				} else if (sseEvent.event === "interpreted") {
+					const { interpretedQuestion } = JSON.parse(sseEvent.data) as {
+						interpretedQuestion: string;
+					};
+					setTurns((prev) =>
+						prev.map((t) =>
+							t.id === turnId ? { ...t, interpretedQuestion } : t,
+						),
+					);
 				} else if (sseEvent.event === "progress") {
 					try {
 						const progress = JSON.parse(sseEvent.data) as {
@@ -1196,12 +1223,17 @@ export default function AskChat() {
 
 			{hasHistory && (
 				<div className="ask-conversation">
-					{turns.map((turn) => (
+					{turns.map((turn, i) => (
 						<div key={turn.id} className="ask-turn">
 							<div className="ask-turn-question">
 								<span className="ask-turn-label">Tu pregunta</span>
 								<p>{turn.question}</p>
 							</div>
+							{turn.interpretedQuestion && (
+								<p className="ask-turn-understood">
+									Hemos entendido: {turn.interpretedQuestion}
+								</p>
+							)}
 
 							{turn.response &&
 								(turn.response.answer || turn.response.declined) && (
@@ -1244,7 +1276,9 @@ export default function AskChat() {
 																		key={q}
 																		type="button"
 																		className="ask-declined-suggestion"
-																		onClick={() => handleSubmit(q)}
+																		onClick={() =>
+																			handleSubmit(q, turns.slice(0, i + 1))
+																		}
 																		disabled={loading}
 																	>
 																		→ {q}
@@ -1282,7 +1316,9 @@ export default function AskChat() {
 																		key={q}
 																		type="button"
 																		className="ask-next-chip"
-																		onClick={() => handleSubmit(q)}
+																		onClick={() =>
+																			handleSubmit(q, turns.slice(0, i + 1))
+																		}
 																		disabled={loading}
 																	>
 																		{q}
