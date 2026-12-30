@@ -1,0 +1,37 @@
+name: AI health
+
+# Why this exists: in 2026-12 we found that the AI provider was refusing two
+# steps of /v1/ask. Citizens still got answers, only worse, and nobody noticed.
+# GET /v1/status now reports refused steps in `ai_stages`; this reads it and
+# fails when one is degraded (or the API does not answer), so that GitHub
+# emails. It asks no question, so it costs nothing.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check the AI steps of /v1/ask
+        run: |
+          # An API deploy means up to ~3 minutes of 502: retry for 5.
+          curl -fsS --max-time 20 --retry 10 --retry-delay 30 --retry-all-errors \
+            https://api.leyabierta.es/v1/status -o status.json
+          # A missing or empty ai_stages is a failure too, not "all good".
+          jq -e '.ai_stages | length > 0' status.json > /dev/null \
+            || { echo "::error::/v1/status has no ai_stages"; exit 1; }
+          bad=$(jq -r '.ai_stages | to_entries[] | select(.value.degraded)
+            | "\(.key): \(.value.last_error) at \(.value.last_error_at)"' status.json)
+          if [ -n "$bad" ]; then
+            while IFS= read -r line; do
+              echo "::error::AI step refused by the provider - $line"
+            done <<< "$bad"
+            exit 1
+          fi
+          echo "All AI steps healthy"
