@@ -6,14 +6,20 @@
 
 import { describe, expect, it } from "bun:test";
 import type { StreamDelta, StreamDone } from "../services/openrouter.ts";
-import { answerReader, answerStream } from "../services/rag/answer-stream.ts";
+import {
+	answerReader,
+	answerStream,
+	type DeclineReason,
+} from "../services/rag/answer-stream.ts";
 
 const read = (pieces: string[]) => pieces.map(answerReader()).join("");
 
 const DONE: StreamDone = { type: "done", tokensIn: 1, tokensOut: 2, cost: 0 };
 
 async function events(texts: string[]) {
-	const out: Array<StreamDelta | (StreamDone & { declined: boolean })> = [];
+	const out: Array<
+		StreamDelta | (StreamDone & { declineReason?: DeclineReason })
+	> = [];
 	const input = (async function* () {
 		for (const text of texts) yield { type: "delta" as const, text };
 		yield DONE;
@@ -26,11 +32,11 @@ function declinedOf(raw: string, cut: number) {
 	const next = answerReader();
 	next(raw.slice(0, cut));
 	next(raw.slice(cut));
-	return next.declined();
+	return next.declineReason();
 }
 
 describe("answerReader", () => {
-	const raw = String.raw`{"checks":"no \"answer\":\"no\" 14 < 24 \\","answer":"S\u00ed.\n\nTienes\u2026 \"answer\":\"no\" \uD83D\uDE00 😀 \\","declined":false}`;
+	const raw = String.raw`{"checks":"no \"answer\":\"no\" 14 < 24 \\","answer":"S\u00ed.\n\nTienes\u2026 \"answer\":\"no\" \uD83D\uDE00 😀 \\","declined":"no"}`;
 	const expected = 'Sí.\n\nTienes… "answer":"no" 😀 😀 \\';
 
 	it("gives the answer and never the checks, cut at any position", () => {
@@ -59,21 +65,24 @@ describe("answerReader", () => {
 	});
 
 	it("reads declined from its field only, cut at any position", () => {
-		const cases: Array<[string, boolean]> = [
-			['{"checks":"x","answer":"No.","declined":true}', true],
-			['{"checks":"x","answer":"No.","declined":false}', false],
-			['{"checks":"x","answer":"No."}', false],
-			['{"checks":"x","answer":"No.","declined":tr', false],
-			['{"checks":"x","answer":"No.","declined":true', false],
-			['{"checks":"x","answer":"No.","declined":true}\n```', true],
+		const cases: Array<[string, DeclineReason | undefined]> = [
+			['{"checks":"x","answer":"No.","declined":"not_legal"}', "not_legal"],
+			['{"checks":"x","answer":"No.","declined":"not_found"}', "not_found"],
+			['{"checks":"x","answer":"No.","declined":"no"}', undefined],
+			['{"checks":"x","answer":"No."}', undefined],
+			['{"checks":"x","answer":"No.","declined":"not_leg', undefined],
+			['{"checks":"x","answer":"No.","declined":"not_legal"', undefined],
 			[
-				'{\n  "checks": "ninguna",\n  "answer": "No.",\n  "declined": true\n}',
-				true,
+				'```json\n{\n  "checks": "x",\n  "answer": "No.",\n  "declined": "not_legal"\n}\n```',
+				"not_legal",
 			],
-			['{"checks":"\\"declined\\":true","answer":"No."}', false],
 			[
-				'{"checks":"x","answer":"El texto \\"declined\\":true no importa.","declined":false}',
-				false,
+				'{"checks":"\\"declined\\":\\"not_legal\\"}","answer":"No."}',
+				undefined,
+			],
+			[
+				'{"checks":"x","answer":"Dice \\"declined\\":\\"not_legal\\"}","declined":"no"}',
+				undefined,
 			],
 		];
 		for (const [raw, expected] of cases) {
@@ -90,19 +99,19 @@ describe("answerStream", () => {
 		expect(await events(['{"checks":"x","answer":"Ho', 'la"}'])).toEqual([
 			{ type: "delta", text: "Ho" },
 			{ type: "delta", text: "la" },
-			{ ...DONE, declined: false },
+			{ ...DONE, declineReason: undefined },
 		]);
 	});
 
-	it("passes declined on the final event", async () => {
+	it("passes the reason on the final event", async () => {
 		expect(
 			await events([
 				'{"checks":"ninguna","answer":"No puedo ayudarte.',
-				'","declined":true}',
+				'","declined":"not_legal"}',
 			]),
 		).toEqual([
 			{ type: "delta", text: "No puedo ayudarte." },
-			{ ...DONE, declined: true },
+			{ ...DONE, declineReason: "not_legal" },
 		]);
 	});
 

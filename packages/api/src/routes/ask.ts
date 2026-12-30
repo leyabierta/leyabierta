@@ -297,7 +297,7 @@ export function askRoutes(
 									);
 								} else {
 									send(
-										`event: done\ndata: ${JSON.stringify({ citations: event.citations, meta: event.meta, declined: event.declined, tldr: event.tldr, nextQuestions: event.nextQuestions, suggestedQuestions: event.suggestedQuestions })}\n\n`,
+										`event: done\ndata: ${JSON.stringify({ citations: event.citations, meta: event.meta, declined: event.declined, declineReason: event.declineReason, tldr: event.tldr, nextQuestions: event.nextQuestions, suggestedQuestions: event.suggestedQuestions })}\n\n`,
 									);
 								}
 							}

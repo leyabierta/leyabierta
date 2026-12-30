@@ -1,6 +1,6 @@
 /**
  * Reads only the `answer` and `declined` out of the synthesis JSON object
- * (`{"checks":"...","answer":"...","declined":false}`) while it arrives.
+ * (`{"checks":"...","answer":"...","declined":"no"}`) while it arrives.
  * `checks` is the model's own comparison of figures and never leaves this file.
  */
 
@@ -10,8 +10,11 @@ import {
 	type StreamDone,
 } from "../openrouter.ts";
 
+/** Not about Spanish law, or about it but with nothing found that answers it. */
+export type DeclineReason = "not_legal" | "not_found";
+
 export type SynthesisStreamEvent =
-	StreamDelta | (StreamDone & { declined: boolean });
+	StreamDelta | (StreamDone & { declineReason?: DeclineReason });
 
 /**
  * Up to the opening quote of `answer`. The schema fixes the fields; a model
@@ -22,12 +25,12 @@ const BEFORE_ANSWER =
 /** Whole characters and whole escapes: half an escape waits for the rest. */
 const COMPLETE = /^(?:[^"\\]|\\u[\da-f]{4}|\\[^u])*/i;
 const ESCAPE = /\\(?:u[\da-f]{4}|[^u])/gi;
-/** Only the field decides; a missing or cut field leaves it false. */
-const DECLINED = /^\s*,\s*"declined"\s*:\s*true\s*\}/;
+/** Only the field decides; a missing or cut field means not declined. */
+const DECLINED = /^\s*,\s*"declined"\s*:\s*"(not_legal|not_found)"\s*\}/;
 
 /** Returns a function that takes each piece and gives the new answer text. */
 export function answerReader(): ((piece: string) => string) & {
-	declined: () => boolean;
+	declineReason: () => DeclineReason | undefined;
 } {
 	let mode: "before" | "answer" | "closed" = "before";
 	let raw = "";
@@ -58,7 +61,8 @@ export function answerReader(): ((piece: string) => string) & {
 		half = /[\uD800-\uDBFF]$/.test(text) ? text.slice(-1) : "";
 		return half ? text.slice(0, -1) : text;
 	};
-	read.declined = () => DECLINED.test(tail);
+	read.declineReason = () =>
+		DECLINED.exec(tail)?.[1] as DeclineReason | undefined;
 	return read;
 }
 
@@ -75,9 +79,12 @@ export async function* answerStream(
 			empty = false;
 			yield { type: "delta", text };
 		} else {
+			const declineReason = read.declineReason();
 			// Without this, a reader would get an empty answer as if it were good.
-			if (empty) throw new OpenRouterError("no_answer", "No answer in stream");
-			yield { ...event, declined: read.declined() };
+			// A declined one may be empty: its reason is enough.
+			if (empty && !declineReason)
+				throw new OpenRouterError("no_answer", "No answer in stream");
+			yield { ...event, declineReason };
 		}
 	}
 }

@@ -41,6 +41,7 @@ interface AskResponse {
 	answer: string;
 	citations: Citation[];
 	declined: boolean;
+	declineReason?: "not_legal" | "not_found";
 	tldr?: string;
 	nextQuestions?: string[];
 	suggestedQuestions?: string[];
@@ -1245,6 +1246,7 @@ export default function AskChat() {
 						citations: Citation[];
 						meta: AskMeta;
 						declined: boolean;
+						declineReason?: AskResponse["declineReason"];
 						tldr?: string;
 						nextQuestions?: string[];
 						suggestedQuestions?: string[];
@@ -1259,6 +1261,7 @@ export default function AskChat() {
 									answer: accumulated,
 									citations: done.citations,
 									declined: done.declined,
+									declineReason: done.declineReason,
 									tldr: done.tldr,
 									nextQuestions: done.nextQuestions,
 									suggestedQuestions: done.suggestedQuestions,
@@ -1366,25 +1369,29 @@ export default function AskChat() {
 										{turn.response.declined ? (
 											<>
 												<p className="ask-declined-eyebrow">
-													Esto está fuera de mi alcance
+													{turn.response.declineReason === "not_legal"
+														? "Esto no es una consulta legal"
+														: "Sin respuesta"}
 												</p>
 												<h2 className="ask-declined-heading">
-													No puedo darte una respuesta fiable a esta pregunta.
+													{turn.response.declineReason === "not_legal"
+														? "Tu pregunta no trata de las leyes de España."
+														: "No he encontrado una ley que responda a tu pregunta."}
 												</h2>
 												<div className="ask-declined-body">
-													{turn.response.answer ? (
-														<AnswerWithCitations
-															text={turn.response.answer}
-															citations={turn.response.citations}
-															streaming={false}
-														/>
-													) : (
+													{turn.response.declineReason === "not_legal" ? (
 														<p>
-															Solo respondo basándome en la legislación
-															española. Reformula la pregunta dando más contexto
-															sobre tu situación concreta y lo intentamos de
-															nuevo.
+															Ley Abierta solo responde preguntas sobre leyes y
+															derechos en España.
 														</p>
+													) : (
+														<>
+															<AnswerWithCitations
+																text={turn.response.answer}
+																citations={turn.response.citations}
+															/>
+															<p>Prueba a dar más detalles de tu situación.</p>
+														</>
 													)}
 												</div>
 												{turn.response.suggestedQuestions &&

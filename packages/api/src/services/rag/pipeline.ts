@@ -19,6 +19,7 @@ import type { Database } from "bun:sqlite";
 import { parseInlineCitations } from "../../../../shared/src/inline-citations.ts";
 import { CitizenSummaryService } from "../citizen-summary.ts";
 import { errorForLog } from "../openrouter.ts";
+import type { DeclineReason } from "./answer-stream.ts";
 import {
 	bm25HybridSearch,
 	ensureBlocksFts,
@@ -82,6 +83,8 @@ export interface AskResponse {
 	answer: string;
 	citations: Citation[];
 	declined: boolean;
+	/** Why, when the search or the streamed answer says it. */
+	declineReason?: DeclineReason;
 	tldr?: string;
 	nextQuestions?: string[];
 	suggestedQuestions?: string[];
@@ -97,12 +100,12 @@ export interface AskResponse {
 
 // ── Decline canned responses ──
 
-const DECLINE_NON_LEGAL =
-	"Solo puedo ayudarte con preguntas sobre legislación y derechos en España. Tu pregunta no parece estar relacionada con temas legales.";
-const DECLINE_NO_ARTICLES =
-	"No he encontrado artículos relevantes en la legislación española consolidada para responder a tu pregunta.";
-const DECLINE_LOW_CONFIDENCE =
-	"No he encontrado legislación relevante para responder a tu pregunta. Solo puedo ayudarte con preguntas sobre leyes y derechos en España.";
+const DECLINE_ANSWER: Record<DeclineReason, string> = {
+	not_legal:
+		"Tu pregunta no trata de las leyes de España. Ley Abierta solo responde preguntas sobre leyes y derechos en España.",
+	not_found:
+		"He buscado en las leyes estatales y autonómicas y ningún artículo responde a tu pregunta.",
+};
 
 // ── Pipeline ──
 
@@ -244,12 +247,9 @@ export class RagPipeline {
 		const totalOut = retrieval.tokens.analyzeOut;
 
 		if (retrieval.type === "early") {
-			const answer =
-				retrieval.reason === "non_legal"
-					? DECLINE_NON_LEGAL
-					: retrieval.reason === "no_articles"
-						? DECLINE_NO_ARTICLES
-						: DECLINE_LOW_CONFIDENCE;
+			const declineReason =
+				retrieval.reason === "non_legal" ? "not_legal" : "not_found";
+			const answer = DECLINE_ANSWER[declineReason];
 
 			let suggestedQuestions: string[] | undefined;
 			if (retrieval.reason === "non_legal") {
@@ -268,6 +268,7 @@ export class RagPipeline {
 				answer,
 				citations: [],
 				declined: true,
+				declineReason,
 				suggestedQuestions,
 				meta: {
 					articlesRetrieved: 0,
@@ -435,6 +436,7 @@ export class RagPipeline {
 				citations: Citation[];
 				meta: AskResponse["meta"];
 				declined: boolean;
+				declineReason?: DeclineReason;
 				tldr?: string;
 				nextQuestions?: string[];
 				suggestedQuestions?: string[];
@@ -505,12 +507,9 @@ export class RagPipeline {
 				understood.tokensOut + retrieval.tokens.analyzeOut;
 
 			if (retrieval.type === "early") {
-				const answer =
-					retrieval.reason === "non_legal"
-						? DECLINE_NON_LEGAL
-						: retrieval.reason === "no_articles"
-							? DECLINE_NO_ARTICLES
-							: DECLINE_LOW_CONFIDENCE;
+				const declineReason =
+					retrieval.reason === "non_legal" ? "not_legal" : "not_found";
+				const answer = DECLINE_ANSWER[declineReason];
 				const meta = {
 					articlesRetrieved: 0,
 					temporalEnriched: false,
@@ -532,6 +531,7 @@ export class RagPipeline {
 					citations: [],
 					meta,
 					declined: true,
+					declineReason,
 					suggestedQuestions: declinedSuggestedQuestions,
 				};
 				try {
@@ -622,7 +622,7 @@ export class RagPipeline {
 			let synthesisTokensIn = 0;
 			let synthesisTokensOut = 0;
 			let synthesisCost = 0;
-			let declined = false;
+			let declineReason: DeclineReason | undefined;
 			for await (const event of synthesizeStream({
 				apiKey: this.apiKey,
 				question: request.question,
@@ -637,8 +637,14 @@ export class RagPipeline {
 					synthesisTokensIn = event.tokensIn;
 					synthesisTokensOut = event.tokensOut;
 					synthesisCost = event.cost;
-					declined = event.declined;
+					declineReason = event.declineReason;
 				}
+			}
+
+			const declined = declineReason !== undefined;
+			if (declineReason && !fullText) {
+				fullText = DECLINE_ANSWER[declineReason];
+				yield { type: "chunk", text: fullText };
 			}
 
 			// Parse citations from the accumulated text
@@ -732,6 +738,7 @@ export class RagPipeline {
 					model: SYNTHESIS_MODEL,
 				},
 				declined,
+				declineReason,
 				tldr,
 				nextQuestions,
 			};

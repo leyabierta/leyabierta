@@ -164,7 +164,7 @@ export const SYSTEM_PROMPT_STREAM = SYSTEM_PROMPT.replaceAll(
 	"dilo y explica por qué",
 ).replace(
 	/\nRESPUESTA CORTA \(tldr\):[\s\S]*$/,
-	`\nResponde con JSON de tres campos, en este orden:\n- ${CHECKS_FIELD_INSTRUCTION}\n- "answer": el texto para la persona, en texto plano, con citas inline [norm_id, Artículo N] como se indica arriba. Debe concordar con el campo checks y no mencionarlo; nunca nombres estos campos dentro de answer.\n- "declined": true solo si la respuesta no resuelve nada de lo preguntado (la pregunta no es sobre legislación española, o los artículos no responden a la pregunta de fondo); false en todos los demás casos: si los artículos responden aunque se cite una ley que no existe, si se responde una parte y falta otra, o si la respuesta es "No".`,
+	`\nResponde con JSON de tres campos, en este orden:\n- ${CHECKS_FIELD_INSTRUCTION}\n- "answer": el texto para la persona, en texto plano, con citas inline [norm_id, Artículo N] como se indica arriba. Debe concordar con el campo checks y no mencionarlo; nunca nombres estos campos dentro de answer.\n- "declined": "no" si la respuesta resuelve algo de lo preguntado: también si se cita una ley que no existe pero los artículos responden, si se responde una parte y falta otra, o si la respuesta es "No". "not_legal" si la pregunta no trata de leyes, derechos ni trámites en España. "not_found" si trata de eso, pero los artículos no resuelven nada de lo preguntado.`,
 );
 
 export const TEMPORAL_ADDENDUM = `
@@ -457,7 +457,10 @@ export async function* synthesizeStream(opts: {
 				properties: {
 					checks: { type: "string" },
 					answer: { type: "string" },
-					declined: { type: "boolean" },
+					declined: {
+						type: "string",
+						enum: ["no", "not_legal", "not_found"],
+					},
 				},
 				required: ["checks", "answer", "declined"],
 				additionalProperties: false,

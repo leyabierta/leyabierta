@@ -620,6 +620,12 @@ export const RESPONSE_SCHEMAS: Record<
 						},
 					},
 					declined: { type: "boolean" },
+					declineReason: {
+						type: "string",
+						enum: ["not_legal", "not_found"],
+						description:
+							"Why it was declined, when known: not about Spanish law, or no article answers it.",
+					},
 					tldr: { type: "string" },
 					nextQuestions: { type: "array", items: { type: "string" } },
 					suggestedQuestions: { type: "array", items: { type: "string" } },

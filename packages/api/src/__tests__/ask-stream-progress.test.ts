@@ -159,11 +159,12 @@ test("declined comes from the field, and skips post-synthesis extras", async () 
 	const raw = JSON.stringify({
 		checks: "ninguna",
 		answer: "No puedo ayudarte con recetas.",
-		declined: true,
+		declined: "not_legal",
 	});
 	const { text, done, row, aux } = await run(raw);
 	expect(text).toBe("No puedo ayudarte con recetas.");
 	expect(done?.declined).toBe(true);
+	expect(done?.declineReason).toBe("not_legal");
 	expect(done?.tldr).toBe("");
 	expect(done?.nextQuestions).toEqual([]);
 	expect(row).toEqual({ declined: 1, answer: text });
@@ -173,7 +174,7 @@ test("declined comes from the field, and skips post-synthesis extras", async () 
 test("an answer with the old phrases is not declined when the field says false", async () => {
 	const answer =
 		"No he encontrado legislación sobre X, pero la ley de alquileres sí lo regula.";
-	const raw = JSON.stringify({ checks: "ninguna", answer, declined: false });
+	const raw = JSON.stringify({ checks: "ninguna", answer, declined: "no" });
 	const { text, done, row, aux } = await run(raw);
 	expect(text).toBe(answer);
 	expect(done?.declined).toBe(false);
@@ -184,11 +185,46 @@ test("an answer with the old phrases is not declined when the field says false",
 test("a missing or cut declined field is false and keeps the answer", async () => {
 	for (const raw of [
 		JSON.stringify({ checks: "ninguna", answer: "Sí." }),
-		'{"checks":"ninguna","answer":"Sí.","declined":tr',
+		'{"checks":"ninguna","answer":"Sí.","declined":"not_f',
 	]) {
 		const { text, done, row } = await run(raw);
 		expect(text).toBe("Sí.");
 		expect(done?.declined).toBe(false);
 		expect(row.declined).toBe(0);
 	}
+});
+
+test("a question stopped before the answer says why", async () => {
+	for (const [reason, expected] of [
+		["no_articles", "not_found"],
+		["low_confidence", "not_found"],
+	]) {
+		const pipeline = pipelineWith(async () => ({ ...early, reason }));
+		for await (const e of pipeline.askStream({ question: "¿fianza?" })) {
+			if (e.type === "done") expect(e.declineReason).toBe(expected as never);
+		}
+	}
+	const raw = JSON.stringify({ suggested_questions: [] });
+	streamDeclined(raw);
+	const pipeline = pipelineWith(async () => ({
+		...early,
+		reason: "non_legal",
+	}));
+	const events = await Array.fromAsync(
+		pipeline.askStream({ question: "¿paella?" }),
+	);
+	expect(events.at(-1)).toMatchObject({
+		declined: true,
+		declineReason: "not_legal",
+	});
+});
+
+test("a declined question without a text gets the fixed one, not an error", async () => {
+	const { text, done, row } = await run(
+		'{"checks":"ninguna","answer":"","declined":"not_found"}',
+	);
+	expect(text).toContain("ningún artículo responde a tu pregunta");
+	expect(done?.declineReason).toBe("not_found");
+	expect(row).toEqual({ declined: 1, answer: text });
+	expect(run('{"checks":"x","answer":"","declined":"no"}')).rejects.toThrow();
 });
