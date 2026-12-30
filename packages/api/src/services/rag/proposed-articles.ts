@@ -171,9 +171,16 @@ interface NamedNorm {
 	jurisdiction: string;
 }
 
+/**
+ * Title without the laws it also amends: "Ley 35/2006, … del Impuesto sobre la
+ * Renta de las Personas Físicas y de modificación parcial de…" is the IRPF law.
+ */
+const ownTitle = (title: string) =>
+	title.replace(/,? y (?:de|por (?:el|la) que se|se) modific.*$/is, "");
+
 const toNamedNorm = (row: NormRow): NamedNorm => ({
 	id: row.id,
-	words: nameWords(row.title),
+	words: nameWords(ownTitle(row.title)),
 	isLaw: LAW_RANKS.has(effectiveRank(row.id, row.rank)),
 	jurisdiction: resolveJurisdiction(row.source_url, row.id),
 });
@@ -188,10 +195,12 @@ function allNamedNorms(db: Database): NamedNorm[] {
 	const list = db
 		.query<NormRow, []>(
 			`SELECT id, title, rank, source_url FROM norms
-			 WHERE status != 'derogada' AND title NOT LIKE '%modific%'
+			 WHERE status != 'derogada'
 			 ORDER BY published_at DESC`,
 		)
 		.all()
+		// A law that only amends others is never the one people name.
+		.filter((row) => !/modific/i.test(ownTitle(row.title)))
 		.map(toNamedNorm);
 	namedNorms.set(db, { at: Date.now(), list });
 	return list;
@@ -234,10 +243,17 @@ export function resolveLawName(
 	// "Ley del Registro Civil" is not the instruction about the Registro Civil.
 	const lawsOnly =
 		!numbered && !/^(?:reglamento|real decreto)\b/.test(fold(name));
+	// "Código civil de Cataluña" is not the state's Código Civil.
+	const namedPlaces = Object.keys(JURISDICTION_NAMES)
+		.filter((j) => j !== "es")
+		.map(placeWords)
+		.filter((place) => place.length > 0 && place.every((w) => wanted.has(w)))
+		.flat();
 	let best: { id: string; score: number } | null = null;
 	for (const row of rows) {
 		if (lawsOnly && !row.isLaw) continue;
 		const state = row.jurisdiction === "es";
+		if (state && namedPlaces.some((w) => !row.words.has(w))) continue;
 		const place = state ? [] : placeWords(row.jurisdiction);
 		const named = place.length > 0 && place.every((w) => wanted.has(w));
 		if (!state && row.jurisdiction !== jurisdiction && !named) continue;

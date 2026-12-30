@@ -73,7 +73,7 @@ const WORDS: Record<string, number> = {
 	novecientos: 900,
 };
 
-const SUFFIX = "(?:bis|ter|quater|quinquies|sexies|septies|octies|nonies)";
+const SUFFIX = "(?:bis|ter|quater|quinquies|sexies|septies|octies|nonies)\\b";
 
 /**
  * Key of the article a title or reference points to: "394", "394.1",

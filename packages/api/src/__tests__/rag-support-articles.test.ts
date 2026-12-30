@@ -97,6 +97,18 @@ function lawDb() {
 		"ley",
 		"es-ar",
 	);
+	add(
+		"BOE-A-2006-20764",
+		"Ley 35/2006, de 28 de noviembre, del Impuesto sobre la Renta de las Personas Físicas y de modificación parcial de las leyes de los Impuestos sobre Sociedades, sobre la Renta de no Residentes y sobre el Patrimonio.",
+		"Ley 35/2006",
+		"ley",
+	);
+	add(
+		"BOE-A-2020-1",
+		"Ley 1/2020, de 1 de enero, por la que se modifica el Impuesto sobre la Renta de las Personas Físicas.",
+		"Ley 1/2020",
+		"ley",
+	);
 	return db;
 }
 
@@ -107,6 +119,7 @@ describe("article numbers", () => {
 		["Art 1964", "1964"],
 		["Artículo 245 bis", "245 bis"],
 		["Artículo 1.902", "1902"],
+		["Artículo 5 tercer párrafo", "5"],
 		["Artículo 394.2", "394.2"],
 	])("%s → %s", (title, key) => expect(articleKey(title)).toBe(key));
 
@@ -133,6 +146,10 @@ describe("proposed articles", () => {
 		["Ley de Enjuiciamiento Civil", "BOE-A-2000-323"],
 		["Ley 1/2000, de 7 de enero, de Enjuiciamiento Civil", "BOE-A-2000-323"],
 		["Ley Cambiaria y del Cheque", "BOE-A-1985-14880"],
+		[
+			"Ley del Impuesto sobre la Renta de las Personas Físicas",
+			"BOE-A-2006-20764",
+		],
 		["Ley del Registro Civil", "BOE-A-2011-12628"],
 		// Two laws share the number: the bare number means the state one.
 		["Ley 3/2004", "BOE-A-2004-21830"],
@@ -145,6 +162,9 @@ describe("proposed articles", () => {
 		expect(resolveLawName(db, hunting, "es-an")).toBe(null);
 		expect(resolveLawName(db, hunting, "es-ar")).toBe("BOE-A-2004-99");
 		expect(resolveLawName(db, "Ley de caza de Aragón")).toBe("BOE-A-2004-99");
+		expect(resolveLawName(db, "Ley de Enjuiciamiento Civil de Aragón")).toBe(
+			null,
+		);
 	});
 
 	test("finds real articles and drops made-up ones", () => {
