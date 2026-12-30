@@ -256,6 +256,8 @@ it is the synthesis default. See
 answer is still served, only worse. A 4xx other than 429 (e.g. no ZDR endpoint
 for the model) is logged as `[ai-health]` and reported by `GET /v1/status` in
 `ai_stages` (`services/ai-health.ts`; in memory, resets on restart).
+`.github/workflows/ai-health.yml` reads it every 6 hours and fails when a step is
+degraded, so that GitHub emails.
 
 **Generated content (daily cron):** law-level citizen summaries and tags,
 and omnibus topics use `CONTENT_LLM_MODEL` via OpenRouter (default
