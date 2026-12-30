@@ -129,13 +129,25 @@ build_alert_json() {
   fi
 }
 
-# send_alert TITLE BODY — POST a JSON alert to ALERT_WEBHOOK_URL (non-fatal).
+# record_health FILE TEXT — leave a one-line note in the container's /data for
+# GET /v1/status to report. .github/workflows/ai-health.yml reads it and makes
+# GitHub email, so this needs no secret. Public: never pass error output.
+record_health() {
+  printf '%s\n' "$2" | docker exec -i "$CONTAINER" \
+    sh -c 'cat > "/data/$1.tmp" && mv "/data/$1.tmp" "/data/$1"' sh "$1" \
+    >/dev/null 2>&1 || log "  ⚠ could not write /data/$1 (non-fatal)"
+  return 0
+}
+
+# send_alert TITLE BODY — note the title for /v1/status (record_health) and POST
+# a JSON alert to ALERT_WEBHOOK_URL (non-fatal). TITLE is public.
 # Defined before the self-update guard (and before ENV_FILE is parsed further
 # down) so a failed self-update can alert just as loudly as a failed step.
 # Uses ALERT_WEBHOOK_URL when already exported, otherwise reads it straight out
 # of ENV_FILE. Falls back silently if neither yields a URL or curl fails.
 send_alert() {
   local title="$1" body="$2"
+  record_health pipeline-last-alert "$(date -u +%Y-%m-%dT%H:%M:%SZ) $title"
   local webhook="${ALERT_WEBHOOK_URL:-}"
   if [ -z "$webhook" ] && [ -r "$ENV_FILE" ]; then
     webhook=$(grep -E '^ALERT_WEBHOOK_URL=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)
@@ -797,6 +809,10 @@ else
   docker exec "$CONTAINER" bun run boe-watch pushed >> "$LOG" 2>&1 \
     || log "  ⚠ boe-watch pushed failed (non-fatal)"
 fi
+
+# Every step that matters is done. Noted here and not at the very end because
+# Step 10 restarts the container.
+record_health pipeline-last-nightly "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # ── Step 10: Rebuild the vector search index if new embeddings were added ────
 # embed-corpus (Step 3b) only writes the DB; the flat int8 index is separate and

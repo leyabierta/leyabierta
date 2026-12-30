@@ -27,6 +27,19 @@ import {
 export type LastSyncSource =
 	"state_watermark" | "state_file_mtime" | "unavailable";
 
+/** What the server's cron leaves in the data dir (scripts/daily-pipeline.sh). */
+export interface PipelineHealth {
+	/** Last time the 15-minute pass got an answer from the BOE. */
+	last_watch_at: string | null;
+	/** Last nightly run that got through its steps. */
+	last_nightly_at: string | null;
+	/** Title and time only; the details stay in the server's log. */
+	last_alert: { title: string; at: string } | null;
+}
+
+/** How far back `recent_laws_without_summary` looks. */
+const RECENT_LAW_DAYS = 60;
+
 export interface StatusData {
 	norms_count: number;
 	reforms_count: number;
@@ -47,6 +60,9 @@ export interface StatusData {
 	 */
 	last_sync: string | null;
 	last_sync_source: LastSyncSource;
+	pipeline: PipelineHealth;
+	/** Laws published in the last 60 days that still lack a citizen summary. */
+	recent_laws_without_summary: number;
 	/** Refused AI requests that degrade answers (see ai-health.ts). */
 	ai_stages: Record<AiStage, AiStageHealth>;
 }
@@ -92,6 +108,15 @@ export class StatusService {
 
 		const { last_sync, last_sync_source } = this.readLastSync();
 
+		const recentSince = new Date(now.getTime() - RECENT_LAW_DAYS * 86_400_000)
+			.toISOString()
+			.slice(0, 10);
+		const recent_laws_without_summary = this.db
+			.query<{ c: number }, [string]>(
+				"SELECT count(*) as c FROM norms WHERE published_at >= ? AND citizen_summary = ''",
+			)
+			.get(recentSince)!.c;
+
 		return {
 			norms_count,
 			reforms_count,
@@ -100,7 +125,34 @@ export class StatusService {
 			days_since_last_reform,
 			last_sync,
 			last_sync_source,
+			pipeline: this.readPipelineHealth(),
+			recent_laws_without_summary,
 			ai_stages: aiStagesHealth(),
+		};
+	}
+
+	private readPipelineHealth(): PipelineHealth {
+		const read = (file: string): string | null => {
+			try {
+				return readFileSync(`${this.dataDir}/${file}`, "utf-8").trim() || null;
+			} catch {
+				return null;
+			}
+		};
+		let last_watch_at: string | null = null;
+		try {
+			const state = JSON.parse(read("watch-state.json") ?? "{}");
+			if (typeof state?.lastCheckAt === "string") {
+				last_watch_at = state.lastCheckAt;
+			}
+		} catch {
+			// Half-written or corrupt: report it as unknown.
+		}
+		const alert = read("pipeline-last-alert")?.match(/^(\S+) (.+)$/);
+		return {
+			last_watch_at,
+			last_nightly_at: read("pipeline-last-nightly"),
+			last_alert: alert ? { at: alert[1]!, title: alert[2]! } : null,
 		};
 	}
 

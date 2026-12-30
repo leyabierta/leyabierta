@@ -73,7 +73,8 @@ de modo que el despliegue web las publica en minutos en vez de al día siguiente
 **Secrets que usa `scripts/daily-pipeline.sh`:** `LEYES_PUSH_TOKEN` (PAT con
 write access a `leyabierta/leyes`, usado para el `push` del último paso del
 pipeline), `ALERT_WEBHOOK_URL` y `BETTERSTACK_HEARTBEAT_URL` (alertas y
-liveness, opcionales). `leyes-rebuild-backstop.yml` (en GitHub Actions) usa por
+liveness, opcionales; sin ellos, los avisos llegan por correo de GitHub a través
+de `/v1/status` y `ai-health.yml`). `leyes-rebuild-backstop.yml` (en GitHub Actions) usa por
 su parte `LEYABIERTA_DISPATCH_TOKEN`, un PAT con permiso para lanzar
 `repository_dispatch` contra `leyabierta/leyabierta` — configurado como secret
 de GitHub Actions, no en el servidor.

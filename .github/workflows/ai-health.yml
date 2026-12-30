@@ -1,9 +1,10 @@
-name: AI health
+name: Health
 
 # Why this exists: in 2026-12 we found that the AI provider was refusing two
-# steps of /v1/ask. Citizens still got answers, only worse, and nobody noticed.
-# GET /v1/status now reports refused steps in `ai_stages`; this reads it and
-# fails when one is degraded (or the API does not answer), so that GitHub
+# steps of /v1/ask, and that new laws had gone two months without a citizen
+# summary. The site still worked, only worse, and nobody noticed: the server has
+# nowhere to send its alerts. GET /v1/status reports all of it; this reads it and
+# fails when something is wrong (or the API does not answer), so that GitHub
 # emails. It asks no question, so it costs nothing.
 
 on:
@@ -18,20 +19,54 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check the AI steps of /v1/ask
+      - name: Check /v1/status
         run: |
           # An API deploy means up to ~3 minutes of 502: retry for 5.
           curl -fsS --max-time 20 --retry 10 --retry-delay 30 --retry-all-errors \
             https://api.leyabierta.es/v1/status -o status.json
+          failed=0
+          problem() { echo "::error::$1"; failed=1; }
+          field() { jq -r "$1 // empty" status.json; }
+          # older_than TIME HOURS: true when TIME is missing, unreadable or older.
+          older_than() {
+            local at
+            at=$(date -d "$1" +%s 2> /dev/null) && [ -n "$1" ] || return 0
+            [ $(( $(date +%s) - at )) -gt $(( $2 * 3600 )) ]
+          }
+
           # A missing or empty ai_stages is a failure too, not "all good".
           jq -e '.ai_stages | length > 0' status.json > /dev/null \
-            || { echo "::error::/v1/status has no ai_stages"; exit 1; }
-          bad=$(jq -r '.ai_stages | to_entries[] | select(.value.degraded)
-            | "\(.key): \(.value.last_error) at \(.value.last_error_at)"' status.json)
-          if [ -n "$bad" ]; then
-            while IFS= read -r line; do
-              echo "::error::AI step refused by the provider - $line"
-            done <<< "$bad"
-            exit 1
+            || problem "/v1/status has no ai_stages"
+          while IFS= read -r line; do
+            [ -z "$line" ] || problem "AI step refused by the provider - $line"
+          done <<< "$(jq -r '.ai_stages // {} | to_entries[] | select(.value.degraded)
+            | "\(.key): \(.value.last_error) at \(.value.last_error_at)"' status.json)"
+
+          # Every 15 min, but a long run holds the lock.
+          watch=$(field .pipeline.last_watch_at)
+          if older_than "$watch" 3; then
+            problem "The 15-minute BOE check has not worked since ${watch:-ever}"
           fi
-          echo "All AI steps healthy"
+
+          # Daily at 08:30 Madrid. The first one that leaves a note is 2026-12-31's.
+          nightly=$(field .pipeline.last_nightly_at)
+          if [ -z "$nightly" ] && [ "$(date +%F)" \< 2027-01-01 ]; then
+            echo "No nightly run noted yet"
+          elif older_than "$nightly" 30; then
+            problem "The nightly run has not finished since ${nightly:-ever}"
+          fi
+
+          # Slightly longer than the 6 h between checks, which can start late.
+          alert_at=$(field .pipeline.last_alert.at)
+          if [ -n "$alert_at" ] && ! older_than "$alert_at" 7; then
+            problem "Server alert at $alert_at: $(field .pipeline.last_alert.title)"
+          fi
+
+          # One or two can be a passing failure; the next run retries them.
+          missing=$(jq -r '.recent_laws_without_summary // "unknown"' status.json)
+          if ! [ "$missing" -lt 5 ] 2> /dev/null; then
+            problem "Recent laws without a citizen summary: $missing"
+          fi
+
+          [ "$failed" -eq 0 ] || exit 1
+          echo "All healthy"
