@@ -158,6 +158,27 @@ describe("errors inside a 200 response", () => {
 		expect(calls).toBe(3);
 	});
 
+	it("a refusal by the provider's content filter is not retried", async () => {
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			return Response.json({
+				choices: [
+					{
+						finish_reason: "content_filter",
+						message: { content: "I'm sorry, but I cannot assist with that." },
+					},
+				],
+			});
+		}) as unknown as typeof fetch;
+		const err = await callOpenRouter("k", {
+			model: "openai/gpt-6-luna",
+			messages,
+		}).catch((e) => e);
+		expect((err as OpenRouterError).code).toBe("content_filter");
+		expect(calls).toBe(1);
+	});
+
 	it("succeeds when a retry returns content", async () => {
 		let calls = 0;
 		globalThis.fetch = (async () =>

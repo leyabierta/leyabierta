@@ -17,7 +17,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	type Bm25RankingCache,
 	bm25ArticleSearch,
+	bm25HybridSearch,
+	ensureBlocksFts,
 	ensureBlocksFtsVocab,
 	resetBlocksFtsCaches,
 } from "../services/rag/blocks-fts.ts";
@@ -188,6 +191,51 @@ describe("bm25ArticleSearch AND adaptive", () => {
 			{ normId: "TARGET", blockId: "b6", rank: 3 },
 			{ normId: "TARGET", blockId: "b9", rank: 4 },
 		]);
+	});
+});
+
+describe("shared rankings", () => {
+	const corpus = Array.from({ length: 60 }, (_, i) => ({
+		id: `a${i}`,
+		norm: `N${i % 5}`,
+		content: `${"fianza ".repeat((i % 7) + 1)} ${i % 2 ? "alquiler" : "vivienda"} ${"relleno ".repeat(i % 11)}`,
+	}));
+
+	test("searches sharing a cache return what they return alone", () => {
+		seed(corpus);
+		const rankings: Bm25RankingCache = new Map();
+		const searches: Array<[string, string[], number, string[] | undefined]> = [
+			["fianza alquiler", ["fianza", "vivienda"], 30, undefined],
+			["fianza alquiler", ["fianza", "alquiler"], 5, ["N3"]],
+			["fianza vivienda", ["fianza", "vivienda"], 40, ["N1", "N4"]],
+			["fianza alquiler", ["fianza"], 50, undefined],
+		];
+		for (const [query, keywords, topK, filter] of searches) {
+			const alone = bm25HybridSearch(db, query, keywords, topK, filter);
+			expect(alone.length).toBeGreaterThan(0);
+			expect(
+				bm25HybridSearch(db, query, keywords, topK, filter, rankings),
+			).toEqual(alone);
+		}
+	});
+
+	test("each expression is scored once", () => {
+		seed(corpus);
+		const rankings: Bm25RankingCache = new Map();
+		bm25ArticleSearch(db, "fianza", 10, undefined, rankings);
+		const first = rankings.get('"fianza"');
+		bm25ArticleSearch(db, "fianza", 50, ["N2"], rankings);
+		expect(rankings.size).toBe(1);
+		expect(rankings.get('"fianza"')).toBe(first!);
+	});
+});
+
+describe("ensureBlocksFts", () => {
+	test("leaves a populated index alone", () => {
+		// No blocks or norms tables here: a rebuild would throw.
+		seed([{ id: "a1", norm: "N", content: "fianza" }]);
+		ensureBlocksFts(db);
+		expect(bm25ArticleSearch(db, "fianza", 5)).toHaveLength(1);
 	});
 });
 

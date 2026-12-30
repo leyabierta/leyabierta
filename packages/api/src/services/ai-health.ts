@@ -1,13 +1,13 @@
 /**
  * In-memory health of the AI stages that degrade silently: when the query
- * analyzer or the rerank fails, citizens still get an answer, only a worse one.
+ * analyzer, its embedding or the rerank fails, citizens still get an answer, only a worse one.
  * A 4xx other than 429 (no endpoint matches the privacy policy, bad key, out of
  * credit) will not fix itself, so it is logged and exposed by GET /v1/status.
  *
  * Holds codes and timestamps only, never question text. Resets on restart.
  */
 
-export type AiStage = "analyzer" | "proposals" | "rerank";
+export type AiStage = "analyzer" | "embedding" | "proposals" | "rerank";
 
 export interface AiStageHealth {
 	/** True from a refused request until the next successful one. */
@@ -28,6 +28,7 @@ const healthy = (): AiStageHealth => ({
 
 const stages: Record<AiStage, AiStageHealth> = {
 	analyzer: healthy(),
+	embedding: healthy(),
 	proposals: healthy(),
 	rerank: healthy(),
 };
@@ -56,6 +57,7 @@ export function recordAiError(
 export function aiStagesHealth(): Record<AiStage, AiStageHealth> {
 	return {
 		analyzer: { ...stages.analyzer },
+		embedding: { ...stages.embedding },
 		proposals: { ...stages.proposals },
 		rerank: { ...stages.rerank },
 	};
@@ -64,6 +66,7 @@ export function aiStagesHealth(): Record<AiStage, AiStageHealth> {
 /** Tests only. */
 export function resetAiHealth(): void {
 	stages.analyzer = healthy();
+	stages.embedding = healthy();
 	stages.proposals = healthy();
 	stages.rerank = healthy();
 }

@@ -7,6 +7,7 @@
  */
 
 import { open, rename, rm } from "node:fs/promises";
+import { recordAiError, recordAiSuccess } from "../ai-health.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
 import { openRouterProviderField } from "../openrouter.ts";
 
@@ -100,16 +101,34 @@ function computeNorms(
 
 // ── Shared fetch with retry ──
 
-/** Per-attempt timeout for OpenRouter embedding requests (query or batch). */
+/** Per-attempt timeout for OpenRouter embedding requests. */
 const OPENROUTER_EMBED_TIMEOUT_MS = 30_000;
+
+/**
+ * A citizen is waiting for the query embedding, which normally takes under 3 s,
+ * so a stalled attempt is dropped early. Attempt n waits n times this, so a
+ * provider that is only slow still gets to answer.
+ */
+const QUERY_EMBED_TIMEOUT_MS = 5_000;
+const QUERY_EMBED_MAX_RETRIES = 2;
+
+/** The provider refused the request; retrying will not help. */
+class EmbeddingRefusedError extends Error {
+	constructor(readonly status: number) {
+		// Status only: the body can quote the text being embedded.
+		super(`OpenRouter embedding API error ${status}`);
+	}
+}
 
 export async function fetchWithRetry(
 	apiKey: string,
 	modelId: string,
 	input: string | string[],
 	provider: EmbeddingProvider = "openrouter",
+	/** OpenRouter only. */
+	opts: { timeoutMs?: (attempt: number) => number; maxRetries?: number } = {},
 ): Promise<Response> {
-	const maxRetries = 3;
+	const maxRetries = opts.maxRetries ?? 3;
 	let attempts = 0;
 
 	if (provider === "local") {
@@ -152,7 +171,9 @@ export async function fetchWithRetry(
 					// Without a timeout a stalled OpenRouter connection hangs the
 					// caller forever (seen in the 2026-09-23 eval run). The signal
 					// also bounds reading the body; a timeout is retried below.
-					signal: AbortSignal.timeout(OPENROUTER_EMBED_TIMEOUT_MS),
+					signal: AbortSignal.timeout(
+						opts.timeoutMs?.(attempts + 1) ?? OPENROUTER_EMBED_TIMEOUT_MS,
+					),
 				});
 
 				if (response.status === 429 || response.status >= 500) {
@@ -167,20 +188,16 @@ export async function fetchWithRetry(
 					continue;
 				}
 
-				if (!response.ok) {
-					// Status only: the body can quote the text being embedded.
-					throw new Error(`OpenRouter embedding API error ${response.status}`);
-				}
+				if (!response.ok) throw new EmbeddingRefusedError(response.status);
 
-				return response;
+				// Read the body here so a stall halfway through is retried too.
+				return new Response(await response.arrayBuffer());
 			} catch (err) {
-				if (
-					err instanceof Error &&
-					err.message.startsWith("OpenRouter embedding API error")
-				)
-					throw err;
+				if (err instanceof EmbeddingRefusedError) throw err;
 				attempts++;
 				if (attempts > maxRetries) throw err;
+				// A timeout has already waited long enough.
+				if (err instanceof Error && err.name === "TimeoutError") continue;
 				await new Promise((r) => setTimeout(r, BACKOFF_MS * attempts));
 			}
 		}
@@ -1186,12 +1203,19 @@ export async function embedQuery(
 	const model = EMBEDDING_MODELS[modelKey];
 	if (!model) throw new Error(`Unknown model: ${modelKey}`);
 
-	const response = await fetchWithRetry(
-		apiKey,
-		model.id,
-		query,
-		model.provider,
-	);
+	let response: Response;
+	try {
+		response = await fetchWithRetry(apiKey, model.id, query, model.provider, {
+			timeoutMs: (attempt) => QUERY_EMBED_TIMEOUT_MS * attempt,
+			maxRetries: QUERY_EMBED_MAX_RETRIES,
+		});
+	} catch (err) {
+		if (err instanceof EmbeddingRefusedError) {
+			recordAiError("embedding", `http_${err.status}`, model.id);
+		}
+		throw err;
+	}
+	recordAiSuccess("embedding");
 	// biome-ignore lint/suspicious/noExplicitAny: API response shape
 	const data: any = await response.json();
 	const usage = data.usage ?? {};

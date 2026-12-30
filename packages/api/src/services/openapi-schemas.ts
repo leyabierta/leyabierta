@@ -582,7 +582,8 @@ export const RESPONSE_SCHEMAS: Record<
 				recent_laws_without_summary: { type: "integer" },
 				ai_stages: {
 					type: "object",
-					description: "Per AI stage: analyzer, proposals and rerank.",
+					description:
+						"Per AI stage: analyzer, embedding, proposals and rerank.",
 					additionalProperties: {
 						type: "object",
 						properties: {

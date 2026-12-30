@@ -35,8 +35,8 @@ export function statusRoutes(statusService: StatusService) {
 					"`last_sync_source`): there is currently no fully reliable " +
 					"'pipeline last ran' heartbeat for nights where the BOE published " +
 					"nothing new. `pipeline` reports when the ingest last ran and its " +
-					"last alert. `ai_stages` reports whether the question analyzer " +
-					"or the rerank are being refused by the AI provider, in which " +
+					"last alert. `ai_stages` reports whether the question analyzer, " +
+					"its embedding or the rerank are being refused by the AI provider, in which " +
 					"case answers are still served but with lower quality.",
 				tags: ["Sistema"],
 			},
