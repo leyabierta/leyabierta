@@ -34,10 +34,10 @@ WHERE b.block_type = 'precepto'
 export function ensureBlocksFts(db: Database): void {
 	// Check if the table already has data with the current schema
 	try {
-		const count = db
-			.query<{ cnt: number }, []>("SELECT count(*) as cnt FROM blocks_fts")
-			.get();
-		if (count && count.cnt > 0) {
+		// One row is enough: counting them reads every article's text, which
+		// kept the API down for minutes when the disk cache was cold.
+		const hasRows = db.query("SELECT 1 FROM blocks_fts LIMIT 1").get();
+		if (hasRows) {
 			// Verify schema has norm_title column (added in v2)
 			try {
 				db.query("SELECT norm_title FROM blocks_fts LIMIT 0").get();
@@ -180,6 +180,19 @@ function pruneCommonTokens(db: Database, tokens: string[]): string[] {
 	return kept.length === 0 ? tokens : kept;
 }
 
+/** Articles matching one FTS5 expression, best first; rows are read on demand. */
+interface Bm25Ranking {
+	ids: number[];
+	rows: Array<{ norm_id: string; block_id: string } | null>;
+}
+
+/**
+ * Rankings by match expression. Scoring the matches is the slow part and does
+ * not depend on the law filter, so searches that share a cache score each
+ * expression once. Keep one per question: it must not outlive index changes.
+ */
+export type Bm25RankingCache = Map<string, Bm25Ranking>;
+
 /**
  * Search articles using BM25 via FTS5.
  *
@@ -197,12 +210,14 @@ function pruneCommonTokens(db: Database, tokens: string[]): string[] {
  * @param query - Search query (plain text, will be tokenized)
  * @param topK - Max results
  * @param normFilter - Optional: restrict to these norm IDs
+ * @param rankings - Optional: rankings shared with other searches
  */
 export function bm25ArticleSearch(
 	db: Database,
 	query: string,
 	topK: number = 50,
 	normFilter?: string[],
+	rankings: Bm25RankingCache = new Map(),
 ): BM25ArticleResult[] {
 	// Sanitize query for FTS5: remove punctuation, wrap tokens in quotes.
 	const tokens = query
@@ -223,20 +238,32 @@ export function bm25ArticleSearch(
 			// down the ranking. Filtering on norm_id inside the query makes
 			// SQLite load the stored row of every match (tens of thousands of
 			// random reads for common words), which took seconds per query.
-			const ranked = db.query<{ id: number }, [string]>(
-				`SELECT rowid AS id, bm25(blocks_fts, 0, 0, 5.0, 8.0, 1.0) AS score
+			let ranking = rankings.get(matchExpr);
+			if (!ranking) {
+				const ids = db
+					.query<{ id: number }, [string]>(
+						`SELECT rowid AS id
            FROM blocks_fts
            WHERE blocks_fts MATCH ?
-           ORDER BY score`,
-			);
+           ORDER BY bm25(blocks_fts, 0, 0, 5.0, 8.0, 1.0)`,
+					)
+					.values(matchExpr)
+					.map((r) => r[0] as number);
+				ranking = { ids, rows: [] };
+				rankings.set(matchExpr, ranking);
+			}
 			const rowById = db.query<{ norm_id: string; block_id: string }, [number]>(
 				"SELECT norm_id, block_id FROM blocks_fts WHERE rowid = ?",
 			);
 
 			const results: BM25ArticleResult[] = [];
 			if (limit <= 0) return results;
-			for (const { id } of ranked.iterate(matchExpr)) {
-				const row = rowById.get(id);
+			for (let i = 0; i < ranking.ids.length; i++) {
+				let row = ranking.rows[i];
+				if (row === undefined) {
+					row = rowById.get(ranking.ids[i]!) ?? null;
+					ranking.rows[i] = row;
+				}
 				if (!row || (allowedNorms && !allowedNorms.has(row.norm_id))) continue;
 				results.push({
 					normId: row.norm_id,
@@ -285,11 +312,18 @@ export function bm25HybridSearch(
 	expandedKeywords: string[],
 	topK: number = 50,
 	normFilter?: string[],
+	rankings: Bm25RankingCache = new Map(),
 ): BM25ArticleResult[] {
-	const results1 = bm25ArticleSearch(db, originalQuery, topK, normFilter);
+	const results1 = bm25ArticleSearch(
+		db,
+		originalQuery,
+		topK,
+		normFilter,
+		rankings,
+	);
 	const expandedQuery = expandedKeywords.join(" ");
 	const results2 = expandedQuery
-		? bm25ArticleSearch(db, expandedQuery, topK, normFilter)
+		? bm25ArticleSearch(db, expandedQuery, topK, normFilter, rankings)
 		: [];
 
 	// Merge keeping best rank per article

@@ -28,10 +28,12 @@ import {
 	normalizePeriodicTitle,
 } from "./analyzer.ts";
 import { RERANK_BACKEND } from "./backends.ts";
+import { type Bm25RankingCache, bm25ArticleSearch } from "./blocks-fts.ts";
 import {
 	bm25HitsToRanked,
 	dispatchBm25Stages,
 	RERANK_POOL_SIZE,
+	yieldToEventLoop,
 } from "./bm25-dispatch.ts";
 import type { InMemoryVectorIndex } from "./embeddings.ts";
 import { embedQuery } from "./embeddings.ts";
@@ -406,6 +408,13 @@ export function getArticleData(
 		}),
 	);
 
+	// Narrow by block too, or SQLite reads the full text of every article of
+	// each law. The pairs are checked below.
+	const blockIds = [
+		...new Set([...blockKeys].map((k) => k.slice(k.indexOf(":") + 1))),
+	];
+	const blockPlaceholders = blockIds.map(() => "?").join(",");
+
 	const dbArticles = db
 		.query<
 			{
@@ -431,11 +440,12 @@ export function getArticleData(
          LEFT JOIN citizen_article_summaries cas
            ON cas.norm_id = b.norm_id AND cas.block_id = b.block_id
          WHERE b.norm_id IN (${placeholders})
+           AND b.block_id IN (${blockPlaceholders})
            AND b.block_type = 'precepto'
            AND b.current_text != ''
            AND n.status != 'derogada'`,
 		)
-		.all(...normIds)
+		.all(...normIds, ...blockIds)
 		.filter((a) => blockKeys.has(`${a.norm_id}:${a.block_id}`))
 		// Reranker, hierarchy boost and evidence tiers all read this rank.
 		.map((a) => ({ ...a, rank: effectiveRank(a.norm_id, a.rank) }));
@@ -628,15 +638,30 @@ export async function runRetrievalCore(
 	// 1. Analyze + embed query in parallel.
 	const analysisSpan = trace?.span("query-analysis", "llm", { question });
 	const analyzerApiKey = analyzerOverrides?.apiKey ?? apiKey;
+	const startedAt = performance.now();
+	/** Milliseconds per step, logged at the end. Never the question. */
+	const timings: Record<string, number> = {};
+	const timed = async <T>(step: string, work: Promise<T>): Promise<T> => {
+		const from = performance.now();
+		try {
+			return await work;
+		} finally {
+			timings[step] = performance.now() - from;
+		}
+	};
+	const rankings: Bm25RankingCache = new Map();
 	// The query embedding must not take down the whole answer: if the embedding
 	// provider fails (expired key, outage), degrade to BM25-only retrieval rather
 	// than 500. `embedding: null` disables the vector leg below; BM25 still runs.
 	const [analysisResult, queryResult] = await Promise.all([
-		analyzeQuery(analyzerApiKey, question, {
-			model: analyzerOverrides?.model,
-			llmFn: analyzerOverrides?.llmFn,
-		}),
-		embedQueryFn(apiKey, embeddingModelKey, question).catch(
+		timed(
+			"analyze",
+			analyzeQuery(analyzerApiKey, question, {
+				model: analyzerOverrides?.model,
+				llmFn: analyzerOverrides?.llmFn,
+			}),
+		),
+		timed("embed", embedQueryFn(apiKey, embeddingModelKey, question)).catch(
 			(
 				err,
 			): { embedding: Float32Array | null; cost: number; tokens: number } => {
@@ -647,6 +672,19 @@ export async function runRetrievalCore(
 				return { embedding: null, cost: 0, tokens: 0 };
 			},
 		),
+		// The literal question does not depend on the analysis, so rank it while
+		// the two requests are in flight; the BM25 stages below reuse it.
+		yieldToEventLoop().then(() => {
+			const from = performance.now();
+			bm25ArticleSearch(
+				db,
+				question,
+				RERANK_POOL_SIZE,
+				embeddedNormIds,
+				rankings,
+			);
+			timings.bm25_question = performance.now() - from;
+		}),
 	]);
 	const analyzed = analysisResult.query;
 	if (requestJurisdiction && !analyzed.jurisdiction) {
@@ -726,6 +764,7 @@ export async function runRetrievalCore(
 			analyzed,
 			embeddingNormIds: embeddedNormIds,
 			vectors: vectorIndex?.vectors ?? null,
+			rankings,
 		}).then((r) => {
 			bm25Span?.end(
 				{
@@ -774,8 +813,10 @@ export async function runRetrievalCore(
 	const coreLawRanked = bm25HitsToRanked(bm25Result.coreLaw);
 	const recentBm25Ranked = bm25HitsToRanked(bm25Result.recent);
 
+	timings.search = performance.now() - bm25BreakT;
+	const fuseT = performance.now();
 	console.log(
-		`[bm25-breakdown] wall=${(performance.now() - bm25BreakT).toFixed(0)}ms (parallel) ${Object.entries(
+		`[bm25-breakdown] wall=${(performance.now() - bm25BreakT).toFixed(0)}ms ${Object.entries(
 			bm25Result.stageTimings,
 		)
 			.map(([k, v]) => `${k}=${v.toFixed(0)}ms`)
@@ -928,6 +969,7 @@ export async function runRetrievalCore(
 			return { normId: parts[0]!, blockId: parts[1]!, score: r.rrfScore };
 		}),
 	).filter((a) => fusedKeys.has(`${a.normId}:${a.blockId}`));
+	timings.fuse = performance.now() - fuseT;
 	fusionSpan?.end(
 		{
 			fusedCandidates: deduped.length,
@@ -977,9 +1019,12 @@ export async function runRetrievalCore(
 			title: `${a.blockTitle} — ${describeNormScope(a.rank, resolveJurisdiction(a.sourceUrl, a.normId))}: ${a.normTitle}`,
 			text: a.text,
 		}));
-		const reranked = await rerank(question, candidates, TOP_K, {
-			nanApiKey: rerankerOverrides?.nanApiKey,
-		});
+		const reranked = await timed(
+			"rerank",
+			rerank(question, candidates, TOP_K, {
+				nanApiKey: rerankerOverrides?.nanApiKey,
+			}),
+		);
 		rerankerBackend = reranked.backend;
 		const rerankedKeys = new Set(reranked.results.map((r) => r.key));
 		const rerankedOrder = new Map(reranked.results.map((r) => [r.key, r.rank]));
@@ -998,6 +1043,13 @@ export async function runRetrievalCore(
 	rerankSpan?.end(
 		{ finalArticleCount: articles.length, backend: rerankerBackend },
 		{ durationMs: Date.now() - rerankStart },
+	);
+
+	timings.total = performance.now() - startedAt;
+	console.log(
+		`[rag-timing] ${Object.entries(timings)
+			.map(([step, ms]) => `${step}=${ms.toFixed(0)}ms`)
+			.join(" ")}`,
 	);
 
 	const bestScore = vectorResults[0]?.score ?? 0;

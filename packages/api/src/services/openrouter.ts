@@ -110,6 +110,7 @@ export function stripThinking(text: string): string {
 export {
 	DEFAULT_CHAT_MODEL,
 	defaultReasoning,
+	noReasoning,
 	openRouterPrivacyRouting,
 	openRouterProviderField,
 } from "@leyabierta/pipeline";
@@ -438,6 +439,7 @@ export async function callOpenRouter<T>(
 				completion_tokens?: number;
 			};
 			choices?: Array<{
+				finish_reason?: string | null;
 				message?: {
 					content?: string;
 					tool_calls?: Array<{ function?: { arguments?: string } }>;
@@ -448,6 +450,11 @@ export async function callOpenRouter<T>(
 		const usage = rawData.usage ?? {};
 		if (process.env.DEBUG_OPENROUTER) {
 			console.log("    DEBUG openrouter usage:", JSON.stringify(usage));
+		}
+		if (rawData.choices?.[0]?.finish_reason === "content_filter") {
+			// The provider declines this text every time: retrying only makes the
+			// caller wait longer for its own fallback.
+			throw new OpenRouterError("content_filter", "Refused by the provider");
 		}
 		const message = rawData.choices?.[0]?.message;
 		const resultText =

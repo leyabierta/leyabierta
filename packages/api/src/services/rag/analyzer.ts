@@ -18,8 +18,8 @@ import type { Database } from "bun:sqlite";
 import { recordAiError, recordAiSuccess } from "../ai-health.ts";
 import { getNanApiKey } from "../nan-api-key.ts";
 import {
-	defaultReasoning,
 	errorForLog,
+	noReasoning,
 	OpenRouterError,
 	type OpenRouterReasoning,
 } from "../openrouter.ts";
@@ -290,7 +290,8 @@ export async function analyzeQuery(
 	// Otherwise, route through the backend factory (LLM_BACKEND env var).
 	const llmFn = (overrides.llmFn ?? getLlmCaller()) as AnalyzerLlmFn;
 	const model = overrides.model ?? ANALYZER_MODEL;
-	const reasoning = defaultReasoning(model);
+	// Same decisive articles as with "minimal" (2026-12-30 set), in half the time.
+	const reasoning = noReasoning(model);
 	// For NaN backend: read from getNanApiKey(). For OpenRouter backend: the
 	// factory reads OPENROUTER_API_KEY internally — the apiKey arg is unused.
 	// For research/ab/ harnesses with a custom llmFn: respect whatever key they passed.

@@ -27,7 +27,9 @@
  *   OPENROUTER_LLM_MODEL=openai/gpt-6-luna (default)
  *     The OpenRouter chat model for the query analyzer and the auxiliary
  *     calls (post-synthesis tldr/next_questions in streaming mode,
- *     declined-suggestions). openai/* models get reasoning effort "minimal".
+ *     declined-suggestions). openai/* models: reasoning off for the
+ *     analyzer (a citizen waits on it), effort "minimal" for the rest.
+ *     An openai/* override must accept reasoning effort "none".
  *
  *   OPENROUTER_SYNTHESIS_MODEL=openai/gpt-6-luna (default)
  *     The OpenRouter chat model that writes the answer (JSON and streaming).
@@ -41,8 +43,8 @@
  *     "default" sends no field (gpt-6-luna then reasons at "medium").
  *
  *   OPENROUTER_RERANK_LLM_MODEL=openai/gpt-6-luna (default)
- *     The chat model used by the "llm" rerank backend. openai/* models get
- *     reasoning effort "minimal".
+ *     The chat model used by the "llm" rerank backend. Reasoning is
+ *     turned off for openai/* models. An openai/* override must accept that.
  *
  *   OPENROUTER_RERANK_MODEL=cohere/rerank-4-fast (default)
  *     The OpenRouter rerank model used by the cohere-or backend.
