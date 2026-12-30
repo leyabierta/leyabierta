@@ -87,6 +87,8 @@ export function figures(text: string): Set<string> {
 		} else if (amount !== undefined) {
 			const joins: boolean =
 				total !== null &&
+				// "En 2000 una ley" is not 2001.
+				!/^\d/.test(tokens[i - 1] ?? "") &&
 				(tokens[i - 1] === "y"
 					? takesUnits(total) && amount < 10
 					: total % (amount < 100 ? 100 : 1000) === 0);
@@ -105,6 +107,13 @@ export function figures(text: string): Set<string> {
 			if (/^\d+$/.test(token)) total = Number(token);
 			else if (/^\d/.test(token)) found.add(`${token} ${unitOf(next)}`.trim());
 			else if (FRACTION.test(token)) found.add(token.replace(/s$/, ""));
+			// "un año y medio" or "medio año", not "por medio de".
+			else if (
+				/^medi[oa]$/.test(token) &&
+				(UNIT.test(next) ||
+					(tokens[i - 1] === "y" && UNIT.test(tokens[i - 2] ?? "")))
+			)
+				found.add("medio");
 		}
 	}
 	close("");
@@ -112,17 +121,18 @@ export function figures(text: string): Set<string> {
 }
 
 /**
- * The figures of `a` that are not in `b`. One without a unit is the same with
- * any: "entre 2 y 3 años" is "de 2 años a 3 años", but 3 months are not 3 years.
+ * The figures of `a` that are not in `b`. 3 months are not 3 years, but if one
+ * of the texts never gives the unit, the number is enough: "entre 2 y 3 años"
+ * is "de 2 años a 3 años".
  */
 function missing(a: Set<string>, b: Set<string>): Set<string> {
 	const others = [...b].map((figure) => figure.split(" "));
 	return new Set(
 		[...a].filter((figure) => {
 			const [amount, unit] = figure.split(" ");
-			return !others.some(
-				([n, u]) => n === amount && (!unit || !u || unit === u),
-			);
+			const units = others.filter(([n]) => n === amount).map(([, u]) => u);
+			if (units.length === 0) return true;
+			return !!unit && !units.includes(unit) && units.some(Boolean);
 		}),
 	);
 }
