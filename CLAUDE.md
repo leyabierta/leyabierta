@@ -217,10 +217,10 @@ The NaN provider (`api.nan.builders`, `NAN_API_KEY`) that served the stack until
 | Component | Model | Env override |
 |---|---|---|
 | Embeddings | `qwen/qwen3-embedding-8b` (4096 dims) | — (fixed: must match the stored vectors) |
-| Query analyzer (+ auxiliary calls: streaming tldr/next questions, declined suggestions) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `OPENROUTER_LLM_MODEL` |
+| Query analyzer (+ auxiliary calls: streaming tldr/next questions, declined suggestions) | `openai/gpt-6-luna`, reasoning off (`{effort: "none"}`; auxiliary calls `"minimal"`) | `OPENROUTER_LLM_MODEL` |
 | Proposed articles | same model, reasoning `{effort: "low"}`, required tool call | `OPENROUTER_LLM_MODEL` |
 | Per-article citizen summaries (lazy route + RAG background fill; also the daily cron) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `ARTICLE_SUMMARIES_MODEL` |
-| Reranker | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` (LLM listwise rerank) | `RERANK_BACKEND` (`llm`/`none`/`cohere-or`), `OPENROUTER_RERANK_LLM_MODEL` |
+| Reranker | `openai/gpt-6-luna`, reasoning off (LLM listwise rerank) | `RERANK_BACKEND` (`llm`/`none`/`cohere-or`), `OPENROUTER_RERANK_LLM_MODEL` |
 | Synthesis (JSON + streaming; `meta.model`) | `openai/gpt-6-luna`, reasoning `{effort: "minimal"}` | `OPENROUTER_SYNTHESIS_MODEL`, `OPENROUTER_SYNTHESIS_REASONING` (`minimal`/`low`/`medium`/`high`/`none`/`default`; default `minimal` for `openai/*`, nothing otherwise; `default` omits the field, which on gpt-6-luna means reasoning at `medium`) |
 
 **Embeddings compatibility:** the corpus vectors were generated with
@@ -252,8 +252,8 @@ it is the synthesis default. See
 - Synthesis: qwen3.6 judged 8.82 vs 7.17 for gemini-2.5-flash-lite, 99.6% vs 97.1% citation precision; latency 13s vs 2.5s.
 - Gemini Flash Lite + Cohere was the evaluated alternative arm; Gemini Flash Lite then became the analyzer and rerank default until it lost its ZDR endpoint (now `openai/gpt-6-luna`).
 
-**Refused requests are visible.** When the analyzer or the rerank fails the
-answer is still served, only worse. A 4xx other than 429 (e.g. no ZDR endpoint
+**Refused requests are visible.** When the analyzer, the query embedding or the rerank
+fails the answer is still served, only worse. A 4xx other than 429 (e.g. no ZDR endpoint
 for the model) is logged as `[ai-health]` and reported by `GET /v1/status` in
 `ai_stages` (`services/ai-health.ts`; in memory, resets on restart).
 `.github/workflows/ai-health.yml` reads it every 6 hours and fails when a step is

@@ -816,7 +816,7 @@ export async function runRetrievalCore(
 	timings.search = performance.now() - bm25BreakT;
 	const fuseT = performance.now();
 	console.log(
-		`[bm25-breakdown] wall=${(performance.now() - bm25BreakT).toFixed(0)}ms (parallel) ${Object.entries(
+		`[bm25-breakdown] wall=${(performance.now() - bm25BreakT).toFixed(0)}ms ${Object.entries(
 			bm25Result.stageTimings,
 		)
 			.map(([k, v]) => `${k}=${v.toFixed(0)}ms`)
