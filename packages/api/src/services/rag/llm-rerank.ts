@@ -177,7 +177,10 @@ function passthrough(
 }
 
 interface ChatResponse {
-	choices?: Array<{ message?: { content?: string | null } }>;
+	choices?: Array<{
+		finish_reason?: string | null;
+		message?: { content?: string | null };
+	}>;
 	usage?: { cost?: number };
 }
 
@@ -255,6 +258,11 @@ export async function llmRerank(
 			} else {
 				const data = (await res.json()) as ChatResponse;
 				cost += data.usage?.cost ?? 0;
+				if (data.choices?.[0]?.finish_reason === "content_filter") {
+					// The provider declines this text every time: do not retry.
+					lastError = "content_filter";
+					break;
+				}
 				const raw = data.choices?.[0]?.message?.content?.trim() ?? "";
 				const results = parseLlmRerankResponse(raw, candidates, topK);
 				if (results) {
