@@ -239,5 +239,6 @@ describe("streaming prompt", () => {
 		expect(SYSTEM_PROMPT_STREAM).not.toMatch(
 			/declined|tldr|next_questions|"citations"/,
 		);
+		expect(SYSTEM_PROMPT_STREAM).toContain("Esto NO es motivo para declinar.");
 	});
 });
