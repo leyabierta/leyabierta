@@ -25,7 +25,11 @@ import {
 } from "./blocks-fts.ts";
 import { getEmbeddedNormIds, getEmbeddingCount } from "./embeddings.ts";
 import { JURISDICTION_NAMES } from "./jurisdiction.ts";
-import { proposeArticles } from "./proposed-articles.ts";
+import {
+	NO_PROPOSALS,
+	PROPOSALS_GRACE_MS,
+	proposeArticles,
+} from "./proposed-articles.ts";
 import {
 	EMBEDDING_MODEL_KEY,
 	LOW_CONFIDENCE_THRESHOLD,
@@ -781,10 +785,18 @@ export class RagPipeline {
 		});
 		if (retrieval.type === "early") return retrieval;
 
-		const { proposals, cost, tokensIn, tokensOut } = await proposing;
+		const { proposals, cost, tokensIn, tokensOut } = await Promise.race([
+			proposing,
+			Bun.sleep(PROPOSALS_GRACE_MS).then(() => NO_PROPOSALS),
+		]);
 		return {
 			...retrieval,
-			...findSupportArticles(this.db, retrieval.articles, proposals),
+			...findSupportArticles(
+				this.db,
+				retrieval.articles,
+				proposals,
+				retrieval.analyzed.jurisdiction,
+			),
 			cost: { ...retrieval.cost, analyze: retrieval.cost.analyze + cost },
 			tokens: {
 				...retrieval.tokens,

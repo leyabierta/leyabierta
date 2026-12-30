@@ -106,11 +106,14 @@ describe("article numbers", () => {
 		["Artículo séptimo.2 — Al propietario", "7.2"],
 		["Art 1964", "1964"],
 		["Artículo 245 bis", "245 bis"],
+		["Artículo 1.902", "1902"],
+		["Artículo 394.2", "394.2"],
 	])("%s → %s", (title, key) => expect(articleKey(title)).toBe(key));
 
 	test("an apartado belongs to its article, a longer number does not", () => {
 		expect(refersTo("Artículo 394.2", "Artículo 394")).toBe(true);
 		expect(refersTo("Artículo 24", "Artículo 2")).toBe(false);
+		expect(refersTo("Artículo 1.902", "Artículo 1")).toBe(false);
 	});
 
 	test("the evidence names articles by number and keeps other titles", () => {
@@ -135,6 +138,14 @@ describe("proposed articles", () => {
 		["Ley 3/2004", "BOE-A-2004-21830"],
 		["Ley de Navegación Espacial", null],
 	])("%s → %s", (name, id) => expect(resolveLawName(db, name)).toBe(id));
+
+	test("a law of another community needs its name", () => {
+		const hunting = "Ley de caza";
+		expect(resolveLawName(db, hunting)).toBe(null);
+		expect(resolveLawName(db, hunting, "es-an")).toBe(null);
+		expect(resolveLawName(db, hunting, "es-ar")).toBe("BOE-A-2004-99");
+		expect(resolveLawName(db, "Ley de caza de Aragón")).toBe("BOE-A-2004-99");
+	});
 
 	test("finds real articles and drops made-up ones", () => {
 		const found = findProposedArticles(db, [
@@ -251,6 +262,12 @@ describe("citations", () => {
 		]);
 		expect(check("Artículo 88")).toEqual([
 			["Artículo 88", true, "articulo-ochenta-y-ocho"],
+		]);
+	});
+
+	test("accepts the whole article when only an apartado is in the evidence", () => {
+		expect(check("Artículo 394")).toEqual([
+			["Artículo 394", true, "articulo-394"],
 		]);
 	});
 

@@ -86,11 +86,12 @@ export function findSupportArticles(
 	db: Database,
 	chosen: RetrievedArticle[],
 	proposals: ArticleProposal[],
+	jurisdiction?: string | null,
 ): { support: RetrievedArticle[]; key: RetrievedArticle[] } {
 	// A chosen sub-chunk holds one apartado only, so its whole article still
 	// counts as missing.
 	const whole = new Set(chosen.map((a) => `${a.normId}:${a.blockId}`));
-	const key = findProposedArticles(db, proposals);
+	const key = findProposedArticles(db, proposals, jurisdiction);
 	const proposed = key.filter((a) => !whole.has(`${a.normId}:${a.blockId}`));
 	return {
 		support: [...proposed, ...findNeighbourArticles(db, chosen, proposed)],

@@ -81,7 +81,10 @@ const SUFFIX = "(?:bis|ter|quater|quinquies|sexies|septies|octies|nonies)";
  */
 export function articleKey(ref: string): string {
 	const text = fold(ref);
-	const rest = text.replace(/^(?:articulo|art\.?)\s*/, "");
+	const rest = text
+		.replace(/^(?:articulo|art\.?)\s*/, "")
+		// "1.902" is article 1902, not apartado 902 of article 1.
+		.replace(/^(\d)\.(\d{3})(?!\d)/, "$1$2");
 	const digits = rest.match(
 		new RegExp(`^(\\d+(?:[.\\-]\\d+)*)(?:\\s*(${SUFFIX}))?`),
 	);

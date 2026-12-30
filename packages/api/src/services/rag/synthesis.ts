@@ -343,7 +343,7 @@ export async function synthesizeAnswer(opts: {
 			},
 		],
 		temperature: 0,
-		maxTokens: 2500,
+		maxTokens: 4000,
 		jsonSchema: {
 			name: "legal_answer",
 			schema: {
@@ -463,6 +463,7 @@ export function verifyCitations(
 			normTitle: string;
 			anchor: string;
 			citizenSummary?: string;
+			isPart: boolean;
 		}[]
 	>();
 	for (const a of articles) {
@@ -475,6 +476,7 @@ export function verifyCitations(
 			normTitle: a.normTitle,
 			anchor: textPageAnchor(a.blockTitle, a.text, part?.apartado),
 			citizenSummary: a.citizenSummary,
+			isPart: part !== null,
 		});
 		evidenceByNorm.set(a.normId, list);
 	}
@@ -500,6 +502,8 @@ export function verifyCitations(
 		const strictArticle =
 			normArticles.find((a) => articleKey(a.blockTitle) === citeKey) ??
 			normArticles.find((a) => refersTo(citeLower, a.blockTitle)) ??
+			// The whole article cited, with only some of its apartados at hand.
+			normArticles.find((a) => a.isPart && refersTo(a.blockTitle, citeLower)) ??
 			(/^\d/.test(citeKey)
 				? undefined
 				: normArticles.find((a) => {

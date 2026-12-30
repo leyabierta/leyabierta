@@ -15,12 +15,13 @@ import { callOpenRouter, OpenRouterError } from "../openrouter.ts";
 import { effectiveRank } from "./analyzer.ts";
 import { articleKey, fold, refersTo } from "./article-number.ts";
 import { OPENROUTER_LLM_MODEL } from "./backends.ts";
-import { resolveJurisdiction } from "./jurisdiction.ts";
+import { JURISDICTION_NAMES, resolveJurisdiction } from "./jurisdiction.ts";
 import { getArticleData, type RetrievedArticle } from "./retrieval.ts";
 
 export const MAX_PROPOSALS = 8;
-/** The search takes longer than this, so a slow call never delays the answer. */
 const TIMEOUT_MS = 10_000;
+/** How long the answer waits for a slow call once the search has finished. */
+export const PROPOSALS_GRACE_MS = 3_000;
 /** Share of the words two law names must have in common to be the same law. */
 const MIN_NAME_OVERLAP = 0.6;
 /** When the number already matches, the name only has to confirm it. */
@@ -38,6 +39,13 @@ export interface ProposalResult {
 	tokensOut: number;
 }
 
+export const NO_PROPOSALS: ProposalResult = {
+	proposals: [],
+	cost: 0,
+	tokensIn: 0,
+	tokensOut: 0,
+};
+
 const PROMPT = `Eres jurista en España. Dada la pregunta de un ciudadano, di qué artículos de leyes españolas vigentes contienen la regla que la decide. Cubre todas las partes de la pregunta: requisitos, plazos, excepciones y consecuencias.
 Llama a la herramienta con el nombre oficial de cada ley y el número del artículo.
 Máximo ${MAX_PROPOSALS}, el más decisivo primero. Se comprobarán contra el BOE, así que propón también los probables. Si la pregunta no trata de legislación, no propongas ninguno.`;
@@ -47,8 +55,7 @@ export async function proposeArticles(
 	apiKey: string,
 	question: string,
 ): Promise<ProposalResult> {
-	const none = { proposals: [], cost: 0, tokensIn: 0, tokensOut: 0 };
-	if (!apiKey) return none;
+	if (!apiKey) return NO_PROPOSALS;
 	try {
 		const { data, cost, tokensIn, tokensOut } = await callOpenRouter<{
 			articulos?: Array<{ ley?: unknown; articulo?: unknown }>;
@@ -102,7 +109,7 @@ export async function proposeArticles(
 		const code = err instanceof OpenRouterError ? err.code : "unknown";
 		console.warn(`[rag] article proposals unavailable (${code})`);
 		recordAiError("proposals", code, OPENROUTER_LLM_MODEL);
-		return none;
+		return NO_PROPOSALS;
 	}
 }
 
@@ -139,6 +146,9 @@ function overlap(a: Set<string>, b: Set<string>): number {
 	return shared / (a.size + b.size - shared || 1);
 }
 
+const without = (words: Set<string>, drop: string[]) =>
+	new Set([...words].filter((w) => !drop.includes(w)));
+
 const LAW_RANKS = new Set([
 	"constitucion",
 	"ley_organica",
@@ -154,8 +164,59 @@ interface NormRow {
 	source_url: string;
 }
 
-/** Id of the law in force that `name` refers to, or null if none is close. */
-export function resolveLawName(db: Database, name: string): string | null {
+interface NamedNorm {
+	id: string;
+	words: Set<string>;
+	isLaw: boolean;
+	jurisdiction: string;
+}
+
+const toNamedNorm = (row: NormRow): NamedNorm => ({
+	id: row.id,
+	words: nameWords(row.title),
+	isLaw: LAW_RANKS.has(effectiveRank(row.id, row.rank)),
+	jurisdiction: resolveJurisdiction(row.source_url, row.id),
+});
+
+/** Reading every title takes a while and a question may need it 8 times. */
+const NAMED_NORMS_TTL_MS = 10 * 60_000;
+const namedNorms = new WeakMap<Database, { at: number; list: NamedNorm[] }>();
+
+function allNamedNorms(db: Database): NamedNorm[] {
+	const cached = namedNorms.get(db);
+	if (cached && Date.now() - cached.at < NAMED_NORMS_TTL_MS) return cached.list;
+	const list = db
+		.query<NormRow, []>(
+			`SELECT id, title, rank, source_url FROM norms
+			 WHERE status != 'derogada' AND title NOT LIKE '%modific%'
+			 ORDER BY published_at DESC`,
+		)
+		.all()
+		.map(toNamedNorm);
+	namedNorms.set(db, { at: Date.now(), list });
+	return list;
+}
+
+const GENERIC_PLACE = /^(?:comunidad|comunitat|region|principado|illes|foral)$/;
+
+/** "es-cl" → castilla, leon: the words that tell a community apart. */
+function placeWords(jurisdiction: string): string[] {
+	const name = fold(JURISDICTION_NAMES[jurisdiction] ?? "");
+	return (name.match(/[a-z]+/g) ?? []).filter(
+		(w) => w.length > 3 && !GENERIC_PLACE.test(w),
+	);
+}
+
+/**
+ * Id of the law in force that `name` refers to, or null if none is close. A
+ * law of a community only counts if it is the person's own (`jurisdiction`) or
+ * `name` says which community it is.
+ */
+export function resolveLawName(
+	db: Database,
+	name: string,
+	jurisdiction?: string | null,
+): string | null {
 	const ref = parseNormReference(name);
 	if (ref?.kind === "id" || ref?.kind === "alias") return ref.id;
 
@@ -166,13 +227,8 @@ export function resolveLawName(db: Database, name: string): string | null {
 					"SELECT id, title, rank, source_url FROM norms WHERE short_title = ? AND status != 'derogada'",
 				)
 				.all(numbered)
-		: db
-				.query<NormRow, []>(
-					`SELECT id, title, rank, source_url FROM norms
-					 WHERE status != 'derogada' AND title NOT LIKE '%modific%'
-					 ORDER BY published_at DESC`,
-				)
-				.all();
+				.map(toNamedNorm)
+		: allNamedNorms(db);
 	const wanted = nameWords(name);
 	const minOverlap = numbered ? MIN_NUMBERED_OVERLAP : MIN_NAME_OVERLAP;
 	// "Ley del Registro Civil" is not the instruction about the Registro Civil.
@@ -180,8 +236,11 @@ export function resolveLawName(db: Database, name: string): string | null {
 		!numbered && !/^(?:reglamento|real decreto)\b/.test(fold(name));
 	let best: { id: string; score: number } | null = null;
 	for (const row of rows) {
-		if (lawsOnly && !LAW_RANKS.has(effectiveRank(row.id, row.rank))) continue;
-		const state = resolveJurisdiction(row.source_url, row.id) === "es";
+		if (lawsOnly && !row.isLaw) continue;
+		const state = row.jurisdiction === "es";
+		const place = state ? [] : placeWords(row.jurisdiction);
+		const named = place.length > 0 && place.every((w) => wanted.has(w));
+		if (!state && row.jurisdiction !== jurisdiction && !named) continue;
 		// "Ley 3/2004" alone: several communities reuse the number, so it can
 		// only mean the state law.
 		const match =
@@ -189,7 +248,7 @@ export function resolveLawName(db: Database, name: string): string | null {
 				? numbered && state
 					? 1
 					: 0
-				: overlap(wanted, nameWords(row.title));
+				: overlap(without(wanted, place), without(row.words, place));
 		if (match < minOverlap) continue;
 		// On a tie the state law wins; then the most recent one.
 		const score = match + (state ? 0.1 : 0);
@@ -202,11 +261,12 @@ export function resolveLawName(db: Database, name: string): string | null {
 export function findProposedArticles(
 	db: Database,
 	proposals: ArticleProposal[],
+	jurisdiction?: string | null,
 ): RetrievedArticle[] {
 	const laws = new Map<string, string | null>();
 	const found = new Map<string, { normId: string; blockId: string }>();
 	for (const { law, article } of proposals) {
-		if (!laws.has(law)) laws.set(law, resolveLawName(db, law));
+		if (!laws.has(law)) laws.set(law, resolveLawName(db, law, jurisdiction));
 		const normId = laws.get(law);
 		const key = articleKey(article);
 		if (!normId || !key) continue;
