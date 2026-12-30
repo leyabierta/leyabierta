@@ -1370,7 +1370,7 @@ export default function AskChat() {
 											<>
 												<p className="ask-declined-eyebrow">
 													{turn.response.declineReason === "not_legal"
-														? "Esto no es una consulta legal"
+														? "Fuera de nuestro ámbito"
 														: "Sin respuesta"}
 												</p>
 												<h2 className="ask-declined-heading">
