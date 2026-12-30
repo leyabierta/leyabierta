@@ -396,7 +396,8 @@ export function askRoutes(
 						"simplify error:",
 						err instanceof OpenRouterError ? err.code : "unknown",
 					);
-					set.status = 502;
+					// Not 502: Cloudflare replaces it with its own page, without CORS.
+					set.status = 503;
 					return {
 						error: "No hemos podido explicarlo más fácil. Inténtalo de nuevo.",
 					};

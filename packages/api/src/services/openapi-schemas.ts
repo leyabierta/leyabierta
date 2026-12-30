@@ -683,9 +683,8 @@ export const RESPONSE_SCHEMAS: Record<
 		"429": errorEntry(
 			"Limit of this endpoint exceeded (3/min, 20/day per IP, 300/day global).",
 		),
-		"502": errorEntry("No version with the same citations and figures."),
 		"503": errorEntry(
-			"The RAG pipeline is unavailable (OPENROUTER_API_KEY not configured).",
+			"No version with the same citations and figures, or the RAG pipeline is unavailable.",
 		),
 	},
 	"GET /health": {

@@ -351,13 +351,23 @@ function AnswerText({
 }) {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
+	const areaRef = useRef<HTMLDivElement>(null);
 	const textRef = useRef<HTMLDivElement>(null);
 	const response = turn.response;
 	if (!response) return null;
 	const { answer, citations, meta } = response;
 
 	function show(change: Pick<Turn, "simpler" | "showSimpler">) {
+		// Someone who is already writing or reading something else stays there.
+		// A disabled button loses the focus, so it is on the page itself.
+		const active = document.activeElement;
+		const stillHere =
+			(!active ||
+				active === document.body ||
+				areaRef.current?.contains(active)) &&
+			(areaRef.current?.getBoundingClientRect().bottom ?? 0) > 0;
 		onChange(change);
+		if (!stillHere) return;
 		// The button is below the text: go back to where it starts.
 		requestAnimationFrame(() => {
 			const box = textRef.current;
@@ -382,15 +392,22 @@ function AnswerText({
 					answer,
 				}),
 			});
-			const body = (await res.json()) as { answer?: string; error?: string };
+			const body = (await res.json()) as {
+				answer?: string;
+				error?: string;
+				reason?: QuotaReason;
+			};
 			if (res.ok && body.answer) {
 				show({ simpler: body.answer, showSimpler: true });
 				track("answer_simplified");
 			} else {
 				setError(
-					(res.status === 429 || res.status === 502) && body.error
+					// The general limiter answers 429 in English, without a reason.
+					body.error && (body.reason || res.status === 503)
 						? body.error
-						: "Ha ocurrido un error. Inténtalo de nuevo.",
+						: res.status === 429
+							? QUOTA_FALLBACK_MESSAGES.per_minute
+							: "Ha ocurrido un error. Inténtalo de nuevo.",
 				);
 			}
 		} catch {
@@ -404,7 +421,7 @@ function AnswerText({
 
 	const simpler = turn.showSimpler ? turn.simpler : undefined;
 	return (
-		<>
+		<div ref={areaRef}>
 			<div className="ask-answer-text" ref={textRef} tabIndex={-1}>
 				<AnswerWithCitations
 					text={simpler ?? answer}
@@ -432,7 +449,7 @@ function AnswerText({
 					</span>
 				</div>
 			)}
-		</>
+		</div>
 	);
 }
 

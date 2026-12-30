@@ -200,7 +200,7 @@ everyone together. "Day" = Europe/Madrid calendar day.
 
 Citation-grounded legal Q&A. Citizens ask plain-language questions, the system retrieves relevant articles and synthesizes an answer with verifiable citations.
 
-**Tone.** Answers are precise by default: they use the legal term when it matters and explain it the first time. `SYSTEM_PROMPT` describes that tone and never lists words to use or avoid (a list had employers called "casero"). Whoever wants it simpler presses «Explícamelo más fácil»: `simplify.ts` rewrites that answer from its own text, and drops the result if a citation changes or a new figure appears. It is not stored.
+**Tone.** Answers are precise by default: they use the legal term when it matters and explain it the first time. `SYSTEM_PROMPT` describes that tone and never lists words to use or avoid (a list had employers called "casero"). Whoever wants it simpler presses «Explícamelo más fácil»: `simplify.ts` rewrites that answer from its own text, and drops the result if a citation or a figure is not the same, in digits or in words. It is not stored.
 
 **Follow-ups.** The web sends the previous turn (question and short answer, `previous` in the body) with every question after the first. `follow-up.ts` has the model rewrite the new one as a complete question, and everything below works with that one; it comes back as `interpretedQuestion` (on the stream, in its own `interpreted` event before the search), is shown under the question («Hemos entendido: …») and is the `previous.question` of the next turn. If the call fails, the question is used as typed (stage `follow_up` in `ai_stages`). `ask_log` keeps the typed question. A change in what is sent goes with a change in `/privacidad/`.
 
