@@ -91,6 +91,9 @@ venga de fuera puede ejecutar algo en el servidor, y nadie salvo root toca Docke
 - **La API se actualiza sola.** `leyabierta-deploy-api.timer` (cada minuto)
   descarga la imagen y recrea el contenedor si ha cambiado. Sustituye a
   Watchtower, que tenía `docker.sock` (equivale a ser root).
+- **Un despliegue no corta una actualización.** La actualización diaria y la
+  comprobación de cada 15 minutos corren dentro del contenedor de la API, así que
+  el reinicio espera a que terminen, como mucho 90 minutos.
 - **Umami no se actualiza solo.** Es nuestro fork (`LyricalString/umami`), con la
   versión exacta en `docker-compose.yml`. Para cambiarla: copia de la base de
   datos, cambiar la etiqueta, aplicar el compose y
