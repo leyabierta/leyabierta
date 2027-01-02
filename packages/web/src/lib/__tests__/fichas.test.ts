@@ -451,40 +451,28 @@ describe("published fichas (src/data/fichas)", () => {
 		}
 	});
 
-	test("RDL 27/2026: ficha on its page and notice on the LAU", () => {
+	// Repealed by Congress the day it came into force: the LAU keeps its previous
+	// text, so its page must not announce the change.
+	test("RDL 27/2026: ficha on its page and no notice on the LAU", () => {
 		expect(hasFicha("BOE-A-2026-20385")).toBe(true);
-		const [n] = noticesFor("BOE-A-1994-26003");
-		expect(n!.text).toContain("El artículo 10 de esta ley ha sido modificado");
-		expect(n!.text).toContain("Real Decreto-ley 27/2026");
-		expect(n!.text).toContain("en vigor desde el 2 de octubre de 2026");
-		expect(n!.href).toBe("/leyes/BOE-A-2026-20385/");
+		expect(noticesFor("BOE-A-1994-26003")).toEqual([]);
 	});
 
-	test("RDL 27/2026: every block of the design has its data", () => {
+	test("RDL 27/2026: the ficha says it is repealed, never in force", () => {
 		const f = fichas.get("BOE-A-2026-20385")!;
-		expect(f.cifras.map((c) => c.valor)).toEqual([
-			"5 años",
-			"6 meses",
-			"12 meses",
-		]);
+		expect(f.titular).toContain("derogó");
+		expect(f.cifras).toEqual([]);
+		expect(f.estado.map((e) => e.tono)).toEqual(["hecho"]);
 		expect(f.hitos.map((h) => h.estado)).toEqual([
 			"hecho",
 			"hecho",
-			"vigente",
-			"pendiente",
-		]);
-		expect(f.estado.map((e) => e.tono)).toEqual([
 			"hecho",
-			"vigente",
-			"pendiente",
+			"hecho",
 		]);
 		expect(f.sections.map((s) => s.kind)).toEqual([
 			"summary",
-			"changes",
 			"audiences",
 			"dates",
-			"status",
-			"limits",
 			"note",
 		]);
 		const summary = f.sections.find((s) => s.kind === "summary");
@@ -493,7 +481,6 @@ describe("published fichas (src/data/fichas)", () => {
 			throw new Error();
 		expect(summary.items.every((i) => i.title)).toBe(true);
 		expect(dates.items.every((i) => i.title)).toBe(true);
-		expect(dates.items.filter((i) => i.flags.includes("duda"))).toHaveLength(1);
 	});
 
 	test("the internal reference-file note is not published", () => {
