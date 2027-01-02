@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Alquiler: los decretos derogados ya no se presentan como vigentes
+
+- **La ficha del Real Decreto-ley 27/2026 dice que está derogado** y explica qué reglas se aplican hoy. El Congreso lo derogó el 2 de octubre de 2026, el mismo día en que entraba en vigor, pero la ficha seguía anunciando prórrogas de 5 años e indemnización. Desaparece también el aviso que ponía en la página de la Ley de Arrendamientos Urbanos (LAU).
+- **Titulares y resúmenes corregidos** (`scripts/ad-hoc/correct-rental-decree-texts.ts`): los reales decretos-leyes 26, 27 y 28/2026 y sus derogaciones aparecían como reformas en vigor que obligaban a indemnizar, y once resúmenes de artículos de la LAU describían el texto anterior al Real Decreto-ley 29/2026, en vigor desde el 8 de octubre.
+
 ### Servidor: contenedores aislados y sin vías a root
 
 - **GitHub ya no ejecuta nada en el servidor:** la imagen de la API se construye en runners de GitHub y el servidor la descarga solo (`ops/server/`). Desaparecen el runner self-hosted y Watchtower, que tenía `docker.sock`.
