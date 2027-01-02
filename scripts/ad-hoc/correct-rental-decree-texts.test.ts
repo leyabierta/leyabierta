@@ -5,6 +5,8 @@ import { validateReformSummary } from "../../packages/api/src/scripts/reform-sum
 import texts from "./correct-rental-decree-texts.json";
 import { correctRentalTexts } from "./correct-rental-decree-texts.ts";
 
+const laws = new Set([...texts.articles, ...texts.norms].map((t) => t.norm));
+
 function seeded(): Database {
 	const db = new Database(":memory:");
 	createSchema(db);
@@ -19,13 +21,37 @@ function seeded(): Database {
 			"INSERT INTO citizen_article_summaries (norm_id, block_id, summary) VALUES (?, ?, ?)",
 			[a.norm, a.block, a.was],
 		);
-	for (const n of texts.norms)
+	// Each law with one article, and its row in the law search.
+	for (const id of laws) {
+		const summary = texts.norms.find((n) => n.norm === id)?.was ?? "Ley";
+		const summaries = texts.articles.filter((a) => a.norm === id);
 		db.run(
 			"INSERT INTO norms (id, title, short_title, country, rank, published_at, status, department, source_url, citizen_summary) VALUES (?, 't', 't', 'es', 'r', 'd', 's', 'd', 'u', ?)",
-			[n.norm, n.was],
+			[id, summary],
 		);
+		db.run(
+			"INSERT INTO blocks (norm_id, block_id, block_type, title, position, current_text) VALUES (?, 'a1', 'precepto', 'Artículo 1', 0, 'Texto oficial.')",
+			[id],
+		);
+		db.run(
+			"INSERT INTO norms_fts (norm_id, title, content, citizen_tags, citizen_summary) VALUES (?, 't', ?, 'vivienda', ?)",
+			[
+				id,
+				["Texto oficial.", ...summaries.map((a) => a.was)].join("\n"),
+				summary,
+			],
+		);
+	}
 	return db;
 }
+const indexed = (db: Database) =>
+	db
+		.query<{ text: string }, []>(
+			"SELECT content || char(10) || citizen_summary AS text FROM norms_fts",
+		)
+		.all()
+		.map((r) => r.text)
+		.join("\n");
 const total = texts.reforms.length + texts.articles.length + texts.norms.length;
 
 describe("correct-rental-decree-texts", () => {
@@ -64,6 +90,16 @@ describe("correct-rental-decree-texts", () => {
 		});
 		expect(run.problems).toEqual([]);
 		expect(saved).toHaveLength(total);
+		// The law search must stop matching the withdrawn sentences, and keep the law.
+		expect(indexed(db).split("Texto oficial.")).toHaveLength(laws.size + 1);
+		for (const a of texts.articles) {
+			expect(indexed(db)).toContain(a.summary);
+			expect(indexed(db)).not.toContain(a.was);
+		}
+		for (const n of texts.norms) {
+			expect(indexed(db)).toContain(n.summary);
+			expect(indexed(db)).not.toContain(n.was);
+		}
 		const again = correctRentalTexts(db, texts, { apply: true });
 		expect(again.pending).toEqual([]);
 		expect(again.done).toHaveLength(total);

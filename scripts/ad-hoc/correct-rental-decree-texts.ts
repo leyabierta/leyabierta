@@ -16,7 +16,8 @@
  * nothing at all is written.
  *
  * Dry run by default. --apply needs --backup FILE: the current rows are
- * written there first, then everything goes in one transaction. Idempotent: a
+ * written there first, then everything goes in one transaction, the laws'
+ * search index included (norms_fts holds copies of these texts). Idempotent: a
  * row that already has the new text is skipped.
  *
  * HOW TO RUN IN PRODUCTION, from the server's checkout (`scripts/` is not in
@@ -41,7 +42,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const MODEL = "claude-opus-5-6";
+const MODEL = "anthropic/claude-opus-5-6";
 const PROMPT_VERSION = "manual-2027-01-02";
 
 interface Texts {
@@ -58,6 +59,20 @@ interface Texts {
 	articles: { norm: string; block: string; was: string; summary: string }[];
 	norms: { norm: string; was: string; summary: string }[];
 }
+
+/**
+ * The row `ingest` would build: articles, their summaries, and the law's own.
+ * Found through the index's own table: filtering norms_fts by norm_id reads the
+ * text of every law, with the database locked.
+ */
+const REINDEX = `
+	UPDATE norms_fts SET
+		citizen_summary = (SELECT citizen_summary FROM norms WHERE id = ?1),
+		content = (SELECT group_concat(t, char(10)) FROM (
+			SELECT current_text AS t FROM blocks WHERE norm_id = ?1 AND current_text != ''
+			UNION ALL
+			SELECT summary FROM citizen_article_summaries WHERE norm_id = ?1))
+	WHERE rowid = (SELECT id FROM norms_fts_content WHERE c0 = ?1)`;
 
 export function correctRentalTexts(
 	db: Database,
@@ -177,6 +192,10 @@ export function correctRentalTexts(
 		db.transaction(() => {
 			for (const write of writes)
 				if (write() < 1) throw new Error("a row changed meanwhile");
+			for (const norm of new Set(
+				[...texts.articles, ...texts.norms].map((t) => t.norm),
+			))
+				db.query(REINDEX).run(norm);
 		}).immediate();
 	}
 	return { pending, done, problems };
