@@ -7,4 +7,5 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/leyabierta-deploy %i
-TimeoutStartSec=20min
+# Up to 90 min waiting for a running update, then the deploy itself.
+TimeoutStartSec=2h

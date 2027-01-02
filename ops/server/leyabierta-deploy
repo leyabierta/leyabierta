@@ -20,16 +20,49 @@ COMPOSE=(docker compose -p code --project-directory "$PROJECT_DIR"
 	--profile production)
 CONTAINER="code-$SERVICE-1"
 
+# The daily update and the 15-minute check run inside the API container and hold
+# this lock (scripts/daily-pipeline.sh), so restarting the API would cut them off.
+# The limit is there so that a stuck run cannot keep new versions out for ever.
+PIPELINE_LOCK=${PIPELINE_LOCK:-/var/lock/leyabierta-pipeline.lock}
+PIPELINE_WAIT_SECONDS=${PIPELINE_WAIT_SECONDS:-5400}
 # Shared with scripts/rebuild-vector-index.sh, which must not be restarted
 # halfway through swapping the index files.
-exec 9>>/run/leyabierta/deploy.lock
+DEPLOY_LOCK=${DEPLOY_LOCK:-/run/leyabierta/deploy.lock}
+
+# Pulls the image and sets `wanted` and `running`.
+check_image() {
+	local image
+	"${COMPOSE[@]}" pull -q "$SERVICE"
+	# Not `config --images`: it also lists the images of depends_on, in any order.
+	image=$("${COMPOSE[@]}" config --format json "$SERVICE" | jq -er --arg s "$SERVICE" '.services[$s].image')
+	wanted=$(docker image inspect -f '{{.Id}}' "$image")
+	running=$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
+}
+
+# Look before locking: this runs every minute, and holding the update lock with
+# nothing to deploy would make the 15-minute check skip its turn.
+check_image
+[ "$wanted" != "$running" ] || exit 0
+
+# The update lock goes first: the run that holds it takes deploy.lock later on,
+# so taking them the other way round would leave each waiting for the other.
+# Opened for reading, never creating it: the file belongs to the pipeline user
+# (see install.sh), and in /var/lock not even root may `>>` another user's file.
+if [ "$SERVICE" = api ]; then
+	if [ -e "$PIPELINE_LOCK" ]; then
+		exec 8<"$PIPELINE_LOCK"
+		flock -w "$PIPELINE_WAIT_SECONDS" 8 ||
+			echo "an update has held $PIPELINE_LOCK for ${PIPELINE_WAIT_SECONDS}s: restarting anyway" >&2
+	else
+		echo "no $PIPELINE_LOCK (run install.sh): not waiting for updates" >&2
+	fi
+fi
+
+exec 9>>"$DEPLOY_LOCK"
 flock -w 600 9 || { echo "deploy.lock busy for 10 min" >&2; exit 1; }
 
-"${COMPOSE[@]}" pull -q "$SERVICE"
-# Not `config --images`: it also lists the images of depends_on, in any order.
-image=$("${COMPOSE[@]}" config --format json "$SERVICE" | jq -er --arg s "$SERVICE" '.services[$s].image')
-wanted=$(docker image inspect -f '{{.Id}}' "$image")
-running=$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
+# Again: the wait may have been long, and a newer image may be out.
+check_image
 [ "$wanted" != "$running" ] || exit 0
 
 echo "$SERVICE: ${running:-none} -> $wanted"

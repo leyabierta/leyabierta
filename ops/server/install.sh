@@ -19,9 +19,12 @@ install -m 0755 "$HERE/docker-shim" /usr/local/bin/docker
 install -m 0644 "$HERE"/leyabierta-deploy@.service "$HERE"/*.timer /etc/systemd/system/
 
 # The directory is root's, so the pipeline user can lock the file, not replace it.
+# The pipeline lock is the pipeline user's, and has to exist before the first run
+# so that a deploy after a reboot finds the same file.
 cat > /etc/tmpfiles.d/leyabierta.conf <<EOF
 d /run/leyabierta 0755 root root -
 f /run/leyabierta/deploy.lock 0660 root $USER_NAME -
+f /run/lock/leyabierta-pipeline.lock 0644 $USER_NAME root -
 EOF
 systemd-tmpfiles --create /etc/tmpfiles.d/leyabierta.conf
 
